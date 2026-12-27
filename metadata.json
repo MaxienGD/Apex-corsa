@@ -1,0 +1,6 @@
+{
+  "name": "Apex Corsa",
+  "description": "3D Formula 1 racing game combining iconic circuits, equal-performance team liveries, thermal tire physics, DRS, ERS, dynamic weather, and broadcast telemetry UI.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

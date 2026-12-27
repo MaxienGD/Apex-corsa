@@ -1,0 +1,716 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-display: 'Chakra Petch', system-ui, sans-serif;
+    --font-sans: 'Plus Jakarta Sans', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  }
+
+  * {
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  html,
+  body,
+  #root {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background-color: #0b0e14;
+    color: #f8fafc;
+    font-family: var(--font-sans);
+    user-select: none;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-panel {
+  background: linear-gradient(180deg, rgba(16, 20, 29, 0.9) 0%, rgba(10, 13, 19, 0.92) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.hud-panel-accent {
+  border-top: 2px solid #e10600;
+}
+
+.hud-text-shadow {
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.8);
+}
+
+/* EA F1-style translucent broadcast surfaces (zero backdrop-filter over WebGL) */
+.f1-tower-main {
+  background: linear-gradient(180deg, rgba(16, 20, 27, 0.9) 0%, rgba(10, 13, 19, 0.92) 100%);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.f1-tower-ext {
+  background: linear-gradient(180deg, rgba(105, 118, 136, 0.78) 0%, rgba(76, 88, 105, 0.82) 100%);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.32);
+}
+
+.f1-top-bar {
+  background: linear-gradient(180deg, rgba(17, 21, 29, 0.9) 0%, rgba(10, 13, 19, 0.92) 100%);
+  border-top: 2px solid rgba(226, 232, 240, 0.82);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.16);
+  border-left: 1px solid rgba(255, 255, 255, 0.14);
+  border-right: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+}
+
+.f1-dash-trapezoid {
+  background: linear-gradient(
+    180deg,
+    rgba(22, 29, 40, 0.84) 0%,
+    rgba(10, 15, 23, 0.9) 62%,
+    rgba(7, 11, 18, 0.93) 100%
+  );
+  clip-path: polygon(6.5% 0%, 93.5% 0%, 100% 100%, 0% 100%);
+  box-shadow: 0 -2px 20px rgba(0, 0, 0, 0.4);
+}
+
+.hud-safe-pad {
+  padding-top: max(0.5rem, env(safe-area-inset-top));
+  padding-right: max(0.625rem, env(safe-area-inset-right));
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+  padding-left: max(0.625rem, env(safe-area-inset-left));
+}
+
+@media (min-width: 640px) and (min-height: 521px) {
+  .hud-safe-pad {
+    padding-top: max(0.875rem, env(safe-area-inset-top));
+    padding-right: max(1rem, env(safe-area-inset-right));
+    padding-bottom: max(0.875rem, env(safe-area-inset-bottom));
+    padding-left: max(1rem, env(safe-area-inset-left));
+  }
+}
+
+.touch-btn {
+  touch-action: none;
+  -webkit-touch-callout: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.touch-btn:active,
+.touch-btn[data-active='true'] {
+  background: linear-gradient(180deg, rgba(225, 6, 0, 0.42) 0%, rgba(16, 20, 29, 0.94) 100%);
+  border-color: rgba(255, 255, 255, 0.55);
+  transform: scale(0.96);
+}
+
+.touch-btn-gas[data-active='true'] {
+  background: linear-gradient(180deg, rgba(16, 185, 129, 0.45) 0%, rgba(10, 24, 20, 0.94) 100%);
+  border-color: rgba(52, 211, 153, 0.85);
+}
+
+.touch-btn-brk[data-active='true'] {
+  background: linear-gradient(180deg, rgba(239, 68, 68, 0.48) 0%, rgba(28, 12, 12, 0.94) 100%);
+  border-color: rgba(248, 113, 113, 0.9);
+}
+
+.touch-btn-ers[data-active='true'] {
+  background: linear-gradient(180deg, rgba(56, 189, 248, 0.48) 0%, rgba(12, 24, 34, 0.94) 100%);
+  border-color: rgba(125, 211, 252, 0.9);
+}
+
+.touch-btn-drs[data-active='true'] {
+  background: linear-gradient(180deg, rgba(34, 197, 94, 0.48) 0%, rgba(12, 28, 16, 0.94) 100%);
+  border-color: rgba(74, 222, 128, 0.9);
+}
+
+.loading-bar-fill::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.35) 50%, transparent 100%);
+  animation: apex-sheen 1.25s linear infinite;
+}
+
+@keyframes apex-sheen {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+/* ============================================================
+   Smooth Menu <-> Garage Cinematic Transition Animations
+   ============================================================ */
+@keyframes apex-logo-enter {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes apex-logo-exit {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -24px, 0) scale(1.06);
+  }
+}
+
+@keyframes apex-bar-enter {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 100%, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes apex-bar-exit {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 100%, 0);
+  }
+}
+
+@keyframes apex-topbar-enter {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -22px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes apex-topbar-exit {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -22px, 0);
+  }
+}
+
+@keyframes apex-dock-enter {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 105%, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes apex-dock-exit {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 105%, 0);
+  }
+}
+
+@keyframes apex-tab-fade {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes apex-laser-sweep {
+  0% {
+    opacity: 0;
+    transform: scaleX(0.15) translate3d(-40%, 0, 0);
+  }
+  35% {
+    opacity: 1;
+    transform: scaleX(1) translate3d(0, 0, 0);
+  }
+  100% {
+    opacity: 0;
+    transform: scaleX(0.35) translate3d(65%, 0, 0);
+  }
+}
+
+@keyframes apex-curtain-label {
+  0% {
+    opacity: 0;
+    transform: translate3d(-12px, 0, 0);
+    letter-spacing: 0.42em;
+  }
+  40% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+    letter-spacing: 0.28em;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(14px, 0, 0);
+    letter-spacing: 0.24em;
+  }
+}
+
+.anim-logo-enter {
+  animation: apex-logo-enter 560ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.anim-logo-exit {
+  animation: apex-logo-exit 340ms cubic-bezier(0.55, 0, 0.78, 0.2) both;
+}
+
+.anim-bar-enter {
+  animation: apex-bar-enter 480ms cubic-bezier(0.22, 1, 0.36, 1) 80ms both;
+}
+
+.anim-bar-exit {
+  animation: apex-bar-exit 280ms cubic-bezier(0.55, 0, 0.78, 0.2) both;
+}
+
+.anim-topbar-enter {
+  animation: apex-topbar-enter 460ms cubic-bezier(0.22, 1, 0.36, 1) 110ms both;
+}
+
+.anim-topbar-exit {
+  animation: apex-topbar-exit 260ms cubic-bezier(0.55, 0, 0.78, 0.2) both;
+}
+
+.anim-dock-enter {
+  animation: apex-dock-enter 540ms cubic-bezier(0.22, 1, 0.36, 1) 140ms both;
+}
+
+.anim-dock-exit {
+  animation: apex-dock-exit 290ms cubic-bezier(0.55, 0, 0.78, 0.2) both;
+}
+
+.anim-tab-fade {
+  animation: apex-tab-fade 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.anim-laser-sweep {
+  animation: apex-laser-sweep 520ms cubic-bezier(0.22, 1, 0.36, 1) 240ms both;
+}
+
+.anim-curtain-label {
+  animation: apex-curtain-label 520ms cubic-bezier(0.22, 1, 0.36, 1) 230ms both;
+}
+
+@keyframes apex-loading-content-exit {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -18px, 0) scale(1.045);
+  }
+}
+
+@keyframes apex-reveal-laser {
+  0% {
+    opacity: 0;
+    transform: scaleX(0.12);
+  }
+  28% {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scaleX(1.3);
+  }
+}
+
+@keyframes apex-audio-enter {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -10px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.anim-loading-content-exit {
+  animation: apex-loading-content-exit 340ms cubic-bezier(0.55, 0, 0.78, 0.2) forwards;
+}
+
+.anim-reveal-laser {
+  animation: apex-reveal-laser 540ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.anim-audio-enter {
+  animation: apex-audio-enter 480ms cubic-bezier(0.22, 1, 0.36, 1) 120ms both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .anim-logo-enter,
+  .anim-logo-exit,
+  .anim-bar-enter,
+  .anim-bar-exit,
+  .anim-topbar-enter,
+  .anim-topbar-exit,
+  .anim-dock-enter,
+  .anim-dock-exit,
+  .anim-tab-fade,
+  .anim-laser-sweep,
+  .anim-curtain-label,
+  .anim-loading-content-exit,
+  .anim-reveal-laser,
+  .anim-audio-enter,
+  .anim-countdown-pop,
+  .anim-go-burst,
+  .anim-broadcast-in,
+  .anim-tower-in,
+  .anim-tower-row-in,
+  .anim-telemetry-right-in,
+  .anim-dash-in,
+  .anim-minimap-in,
+  .anim-alert-in {
+    animation-duration: 140ms !important;
+    animation-delay: 0ms !important;
+  }
+
+  .anim-player-bar-pulse,
+  .anim-sector-pulse,
+  .anim-drs-pulse,
+  .anim-drs-ready-pulse,
+  .anim-ers-pulse,
+  .anim-pit-pulse,
+  .anim-danger-pulse,
+  .anim-pos-up,
+  .anim-pos-down,
+  .anim-lap-pulse {
+    animation: none !important;
+  }
+}
+
+/* ============================================================
+   Pre-Race Showcase & 3-2-1 Countdown Animations
+   ============================================================ */
+@keyframes apex-countdown-pop {
+  0% {
+    opacity: 0.9;
+    transform: scale(1.38) skewX(-8deg);
+  }
+  16% {
+    opacity: 1;
+    transform: scale(0.96) skewX(-8deg);
+  }
+  28% {
+    opacity: 1;
+    transform: scale(1.0) skewX(-8deg);
+  }
+  100% {
+    opacity: 0.95;
+    transform: scale(0.96) skewX(-8deg);
+  }
+}
+
+@keyframes apex-go-burst {
+  0% {
+    opacity: 0.9;
+    transform: scale(0.8) skewX(-8deg);
+  }
+  18% {
+    opacity: 1;
+    transform: scale(1.08) skewX(-8deg);
+  }
+  34% {
+    opacity: 1;
+    transform: scale(1.0) skewX(-8deg);
+  }
+  100% {
+    opacity: 0.95;
+    transform: scale(1.04) skewX(-8deg);
+  }
+}
+
+@keyframes apex-broadcast-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(-24px, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.anim-countdown-pop {
+  animation: apex-countdown-pop 0.55s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.anim-go-burst {
+  animation: apex-go-burst 0.5s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.anim-broadcast-in {
+  animation: apex-broadcast-in 480ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* ============================================================
+   Broadcast Telemetry & Timing Tower Slide-In / Pulse Animations
+   ============================================================ */
+@keyframes apex-tower-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(-28px, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes apex-tower-row-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(-18px, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes apex-telemetry-right-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(28px, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes apex-dash-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 34px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes apex-minimap-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(-14px, 12px, 0) scale(0.92);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes apex-alert-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -10px, 0) scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes apex-player-bar-pulse {
+  0%, 100% {
+    opacity: 0.72;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes apex-sector-pulse {
+  0%, 100% {
+    opacity: 0.35;
+    transform: scaleX(0.6);
+  }
+  50% {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+}
+
+@keyframes apex-live-pulse {
+  0%, 100% {
+    opacity: 0.78;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.045);
+  }
+}
+
+@keyframes apex-soft-pulse {
+  0%, 100% {
+    opacity: 0.7;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes apex-pos-up {
+  0% {
+    opacity: 0.85;
+    transform: translate3d(0, 5px, 0) scale(1.22);
+    color: #4ade80;
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes apex-pos-down {
+  0% {
+    opacity: 0.85;
+    transform: translate3d(0, -5px, 0) scale(1.18);
+    color: #fbbf24;
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes apex-lap-pulse {
+  0% {
+    opacity: 0.65;
+    transform: scale(1.24);
+    color: #38bdf8;
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.anim-tower-in {
+  animation: apex-tower-in 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.anim-tower-row-in {
+  animation: apex-tower-row-in 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.anim-telemetry-right-in {
+  animation: apex-telemetry-right-in 400ms cubic-bezier(0.22, 1, 0.36, 1) 60ms both;
+}
+
+.anim-dash-in {
+  animation: apex-dash-in 440ms cubic-bezier(0.22, 1, 0.36, 1) 90ms both;
+}
+
+.anim-minimap-in {
+  animation: apex-minimap-in 420ms cubic-bezier(0.22, 1, 0.36, 1) 120ms both;
+}
+
+.anim-alert-in {
+  animation: apex-alert-in 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.anim-player-bar-pulse {
+  animation: apex-player-bar-pulse 1.9s ease-in-out infinite;
+}
+
+.anim-sector-pulse {
+  transform-origin: center;
+  animation: apex-sector-pulse 1.25s ease-in-out infinite;
+}
+
+.anim-drs-pulse {
+  animation: apex-live-pulse 0.85s ease-in-out infinite;
+}
+
+.anim-drs-ready-pulse {
+  animation: apex-soft-pulse 1.3s ease-in-out infinite;
+}
+
+.anim-ers-pulse {
+  animation: apex-live-pulse 0.72s ease-in-out infinite;
+}
+
+.anim-pit-pulse {
+  animation: apex-soft-pulse 1.15s ease-in-out infinite;
+}
+
+.anim-danger-pulse {
+  animation: apex-live-pulse 0.65s ease-in-out infinite;
+}
+
+.anim-pos-up {
+  animation: apex-pos-up 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.anim-pos-down {
+  animation: apex-pos-down 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.anim-lap-pulse {
+  animation: apex-lap-pulse 560ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Custom sleek scrollbar for results tables if needed */
+::-webkit-scrollbar {
+  width: 6px;
+}
+::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.04);
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.2);
+  border-radius: 3px;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+
