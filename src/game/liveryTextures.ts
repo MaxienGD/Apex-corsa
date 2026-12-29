@@ -577,6 +577,406 @@ function drawValkyrieMark(ctx: CanvasRenderingContext2D, cx: number, cy: number,
   ctx.restore();
 }
 
+/** Iconic ragged three-claw Monster Energy scratch mark painted directly onto clearcoat bodywork. */
+function drawMonsterClawMark(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  size: number,
+  color = '#65f52b',
+  shadowColor = 'rgba(2, 16, 12, 0.55)'
+): void {
+  ctx.save();
+  ctx.translate(cx, cy);
+  const k = size / 100;
+  ctx.scale(k, k);
+
+  const claws = [
+    [
+      [-34, -46], [-23, -44], [-18, -28], [-22, -16], [-18, 8], [-22, 34], [-15, 48],
+      [-26, 38], [-31, 16], [-28, -8], [-34, -24], [-38, -38],
+    ],
+    [
+      [-7, -50], [6, -46], [9, -30], [4, -12], [8, 14], [4, 38], [9, 52],
+      [-2, 42], [-6, 18], [-2, -6], [-8, -28], [-11, -40],
+    ],
+    [
+      [21, -44], [33, -40], [36, -24], [30, -8], [34, 12], [29, 32], [33, 44],
+      [23, 34], [19, 14], [22, -6], [17, -26], [16, -38],
+    ],
+  ];
+
+  const trace = () => {
+    for (const pts of claws) {
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+      ctx.closePath();
+      ctx.fill();
+    }
+  };
+
+  // Recessed shadow beneath clearcoat for painted-in depth
+  ctx.save();
+  ctx.translate(2.5, 3);
+  ctx.fillStyle = shadowColor;
+  trace();
+  ctx.restore();
+
+  const grad = ctx.createLinearGradient(0, -50, 0, 50);
+  grad.addColorStop(0, '#c2ff7d');
+  grad.addColorStop(0.42, color);
+  grad.addColorStop(1, '#18b848');
+  ctx.fillStyle = grad;
+  trace();
+
+  ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+  ctx.lineWidth = 1.4;
+  for (const pts of claws) {
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0] + 2, pts[0][1] + 4);
+    ctx.lineTo(pts[2][0], pts[2][1]);
+    ctx.lineTo(pts[4][0], pts[4][1]);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/** Condensed angular MONSTER lockup with subtle contour tint so it sits natively on metallic paint. */
+function drawMonsterLockup(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  hPx: number,
+  showClaw = true,
+  align: CanvasTextAlign = 'center'
+): void {
+  ctx.save();
+  ctx.translate(cx, cy);
+  const textX = showClaw && align === 'left' ? hPx * 0.92 : showClaw && align === 'right' ? -hPx * 0.92 : 0;
+  if (showClaw) {
+    const clawX = align === 'left' ? hPx * 0.38 : align === 'right' ? -hPx * 0.38 : -hPx * 2.05;
+    drawMonsterClawMark(ctx, clawX, -hPx * 0.04, hPx * 0.96);
+  }
+  const fontSize = Math.round(hPx * 0.72);
+  ctx.font = `italic 800 ${fontSize}px "Chakra Petch", sans-serif`;
+  ctx.textAlign = align;
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = Math.max(2, hPx * 0.08);
+  ctx.strokeStyle = 'rgba(4, 24, 28, 0.72)';
+  ctx.strokeText('MONSTER', textX, -hPx * 0.06);
+  const ink = ctx.createLinearGradient(0, -fontSize * 0.6, 0, fontSize * 0.5);
+  ink.addColorStop(0, '#f8fafc');
+  ink.addColorStop(0.7, '#d9f99d');
+  ink.addColorStop(1, '#4ade80');
+  ctx.fillStyle = ink;
+  ctx.fillText('MONSTER', textX, -hPx * 0.06);
+
+  ctx.font = `700 ${Math.max(10, Math.round(hPx * 0.24))}px "Chakra Petch", sans-serif`;
+  ctx.fillStyle = 'rgba(134, 239, 172, 0.92)';
+  ctx.fillText('ENERGY', textX + (align === 'left' ? 4 : align === 'right' ? -4 : 0), hPx * 0.37);
+  ctx.restore();
+}
+
+/** Integrated RB racing emblem (twin charging sun-ring + bold italic RB mark, no sticker box). */
+function drawRbRacingBadge(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  size: number,
+  align: CanvasTextAlign = 'center'
+): void {
+  ctx.save();
+  ctx.translate(cx, cy);
+  const offsetX = align === 'left' ? size * 0.55 : align === 'right' ? -size * 0.55 : 0;
+  ctx.translate(offsetX, 0);
+
+  // Subtle golden sun disc sitting under the charging emblem
+  const sunR = size * 0.38;
+  const sunGrad = ctx.createRadialGradient(0, -size * 0.04, 2, 0, 0, sunR);
+  sunGrad.addColorStop(0, '#fde047');
+  sunGrad.addColorStop(0.75, '#f59e0b');
+  sunGrad.addColorStop(1, 'rgba(245, 158, 11, 0.85)');
+  ctx.fillStyle = sunGrad;
+  ctx.beginPath();
+  ctx.arc(0, 0, sunR, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Subtle dark contour ring so the disc feels embedded into metallic clearcoat
+  ctx.strokeStyle = 'rgba(5, 22, 42, 0.65)';
+  ctx.lineWidth = Math.max(2, size * 0.045);
+  ctx.stroke();
+
+  // Crisp twin red speed-slashed bull silhouette + bold italic RB lettering
+  drawChargingBullSilhouette(ctx, -size * 0.19, -size * 0.25, size / 115, size / 115, '#dc2626');
+  ctx.save();
+  ctx.scale(-1, 1);
+  drawChargingBullSilhouette(ctx, -size * 0.19, -size * 0.25, size / 115, size / 115, '#dc2626');
+  ctx.restore();
+
+  const fSize = Math.round(size * 0.54);
+  ctx.font = `italic 900 ${fSize}px "Chakra Petch", sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = Math.max(3, size * 0.08);
+  ctx.strokeStyle = 'rgba(6, 22, 54, 0.88)';
+  ctx.strokeText('RB', 0, size * 0.04);
+  ctx.fillStyle = '#e11d48';
+  ctx.fillText('RB', 0, size * 0.04);
+  ctx.restore();
+}
+
+/** Crisp forged-wheel BBS emblem rendered directly over paint with subtle silver metallic bevel. */
+function drawBbsLogo(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  size: number,
+  goldAccent = true
+): void {
+  ctx.save();
+  ctx.translate(cx, cy);
+  const fSize = Math.round(size * 0.62);
+  ctx.font = `italic 900 ${fSize}px "Chakra Petch", sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+
+  // Angled forged rim bracket frame (transparent interior — bodywork shows straight through)
+  const bw = size * 1.18;
+  const bh = size * 0.48;
+  ctx.beginPath();
+  ctx.moveTo(-bw * 0.46, -bh * 0.5);
+  ctx.lineTo(bw * 0.54, -bh * 0.5);
+  ctx.lineTo(bw * 0.46, bh * 0.5);
+  ctx.lineTo(-bw * 0.54, bh * 0.5);
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(4, 18, 36, 0.34)';
+  ctx.fill();
+  ctx.strokeStyle = goldAccent ? 'rgba(250, 204, 21, 0.9)' : 'rgba(226, 232, 240, 0.88)';
+  ctx.lineWidth = Math.max(2, size * 0.055);
+  ctx.stroke();
+
+  ctx.lineWidth = Math.max(2, size * 0.06);
+  ctx.strokeStyle = 'rgba(4, 18, 36, 0.72)';
+  ctx.strokeText('BBS', 0, size * 0.02);
+  const silver = ctx.createLinearGradient(0, -bh * 0.5, 0, bh * 0.5);
+  silver.addColorStop(0, '#ffffff');
+  silver.addColorStop(0.55, '#e2e8f0');
+  silver.addColorStop(1, '#94a3b8');
+  ctx.fillStyle = silver;
+  ctx.fillText('BBS', 0, size * 0.02);
+  ctx.restore();
+}
+
+/** Authentic PIRELLI wordmark with the iconic extended top horizontal P-bar painted directly onto bodywork. */
+function drawPirelliLogo(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  size: number,
+  align: CanvasTextAlign = 'center'
+): void {
+  ctx.save();
+  ctx.translate(cx, cy);
+  const fSize = Math.round(size * 0.48);
+  const barW = size * 2.15;
+  const barX = align === 'left' ? 0 : align === 'right' ? -barW : -barW * 0.5;
+  const textX = align === 'left' ? size * 0.06 : align === 'right' ? -size * 0.06 : 0;
+
+  // Classic Pirelli extended top crimson roof bar + crisp yellow undercut rule
+  ctx.fillStyle = '#e11d48';
+  ctx.fillRect(barX, -size * 0.34, barW, size * 0.12);
+  ctx.fillStyle = '#facc15';
+  ctx.fillRect(barX, -size * 0.22, barW, size * 0.05);
+
+  ctx.font = `italic 900 ${fSize}px "Chakra Petch", sans-serif`;
+  ctx.textAlign = align;
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = Math.max(2, size * 0.07);
+  ctx.strokeStyle = 'rgba(4, 18, 36, 0.78)';
+  ctx.strokeText('PIRELLI', textX, size * 0.06);
+  ctx.fillStyle = '#facc15';
+  ctx.fillText('PIRELLI', textX, size * 0.06);
+  ctx.restore();
+}
+
+/**
+ * Subtle metallic clearcoat integration overlay drawn *over* painted decals so panel reflections,
+ * subtle flake grain, and curved surface falloff unify the decals into the bodywork paint.
+ */
+function drawClearcoatIntegrationPass(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  ctx.save();
+  // Soft studio clearcoat reflection sweep across both paint AND decals (keeps greens/blues rich!)
+  const sweep = ctx.createLinearGradient(0, 0, w * 0.3, h);
+  sweep.addColorStop(0, 'rgba(255,255,255,0.08)');
+  sweep.addColorStop(0.28, 'rgba(220,255,248,0.03)');
+  sweep.addColorStop(0.62, 'rgba(2,18,36,0.04)');
+  sweep.addColorStop(1, 'rgba(2,12,26,0.22)');
+  ctx.fillStyle = sweep;
+  ctx.fillRect(0, 0, w, h);
+
+  // Fine metallic pearl micro-grain unifying decal edges with metallic base coat
+  ctx.globalAlpha = 0.038;
+  ctx.fillStyle = '#e0f2fe';
+  for (let i = 0; i < 360; i++) {
+    const gx = (i * 197 + (i % 7) * 29) % w;
+    const gy = (i * 131 + (i % 11) * 19) % h;
+    ctx.fillRect(gx, gy, 2, 2);
+  }
+  ctx.restore();
+}
+
+/** Subtle 2026 RB22 woven diagonal jacquard pattern layered into high-gloss heritage blue paint. */
+function drawRbJacquardPattern(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  alpha = 0.24
+): void {
+  ctx.save();
+  const step = 36;
+  ctx.strokeStyle = `rgba(96, 165, 250, ${alpha.toFixed(2)})`;
+  ctx.lineWidth = 1.6;
+  for (let y = -step; y < h + step; y += step) {
+    for (let x = -step; x < w + step; x += step) {
+      const alt = ((Math.floor(x / step) + Math.floor(y / step)) & 1) === 0;
+      ctx.beginPath();
+      if (alt) {
+        ctx.moveTo(x + 6, y + step - 8);
+        ctx.lineTo(x + step * 0.5, y + 6);
+        ctx.lineTo(x + step - 6, y + step - 8);
+      } else {
+        ctx.moveTo(x + 8, y + step * 0.5);
+        ctx.lineTo(x + step * 0.5, y + 10);
+        ctx.lineTo(x + step - 8, y + step * 0.5);
+        ctx.lineTo(x + step * 0.5, y + step - 10);
+        ctx.closePath();
+      }
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+/** Iconic Red Bull Racing sunburst disc + crisp white-outlined forward-charging bull silhouette. */
+function drawRedBullSunLogo(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  size: number,
+  mode: 'single-right' | 'single-left' | 'twin' = 'single-right'
+): void {
+  ctx.save();
+  ctx.translate(cx, cy);
+
+  const sunR = size * 0.34;
+  const sunGrad = ctx.createRadialGradient(-sunR * 0.14, -sunR * 0.16, 2, 0, 0, sunR);
+  sunGrad.addColorStop(0, '#ffe44d');
+  sunGrad.addColorStop(0.68, '#ffb800');
+  sunGrad.addColorStop(1, '#ea8c00');
+  ctx.fillStyle = sunGrad;
+  ctx.beginPath();
+  ctx.arc(0, 0, sunR, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+  ctx.lineWidth = Math.max(2, size * 0.018);
+  ctx.stroke();
+
+  const drawOutlinedBull = (ox: number, oy: number, sX: number, sY: number) => {
+    ctx.save();
+    ctx.translate(ox, oy);
+    ctx.scale(sX, sY);
+    ctx.beginPath();
+    ctx.moveTo(-54, -4);
+    ctx.quadraticCurveTo(-48, -22, -32, -16);
+    ctx.quadraticCurveTo(-24, -6, -14, -4);
+    ctx.quadraticCurveTo(4, -18, 22, -14);
+    ctx.quadraticCurveTo(34, -22, 46, -30);
+    ctx.lineTo(39, -12);
+    ctx.lineTo(54, -6);
+    ctx.quadraticCurveTo(46, 4, 32, 6);
+    ctx.lineTo(44, 24);
+    ctx.lineTo(28, 24);
+    ctx.lineTo(20, 10);
+    ctx.quadraticCurveTo(4, 16, -10, 12);
+    ctx.lineTo(-22, 28);
+    ctx.lineTo(-38, 28);
+    ctx.lineTo(-26, 8);
+    ctx.quadraticCurveTo(-42, 12, -48, 22);
+    ctx.quadraticCurveTo(-40, 2, -54, -4);
+    ctx.closePath();
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 6.5;
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+    ctx.fillStyle = '#d90f2b';
+    ctx.fill();
+    ctx.restore();
+  };
+
+  const bScale = size / 118;
+  if (mode === 'twin') {
+    drawOutlinedBull(-size * 0.34, size * 0.02, bScale * 0.72, bScale * 0.72);
+    drawOutlinedBull(size * 0.34, size * 0.02, -bScale * 0.72, bScale * 0.72);
+  } else {
+    const dir = mode === 'single-left' ? -1 : 1;
+    drawOutlinedBull(dir * size * 0.04, size * 0.02, dir * bScale * 1.18, bScale * 1.18);
+  }
+  ctx.restore();
+}
+
+/** Crisp wide-tracked geometric ORACLE wordmark matching the 2026 RB22 title sponsor lockup. */
+function drawOracleWordmark(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  fontSize: number,
+  color = '#f8fafc',
+  align: CanvasTextAlign = 'center'
+): void {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.font = `700 ${Math.round(fontSize)}px "Chakra Petch", sans-serif`;
+  ctx.textAlign = align;
+  ctx.textBaseline = 'middle';
+  // Slight subtle shadow beneath clearcoat for instant separation over jacquard blue
+  ctx.fillStyle = 'rgba(4, 12, 36, 0.45)';
+  ctx.fillText('ORACLE', 0, Math.max(2, fontSize * 0.04));
+  ctx.fillStyle = color;
+  ctx.fillText('ORACLE', 0, 0);
+  ctx.restore();
+}
+
+/** Crisp Mobil 1 technical partner lockup (white "Mobil" with signature red "o" and "1"). */
+function drawMobil1Logo(ctx: CanvasRenderingContext2D, cx: number, cy: number, size: number): void {
+  ctx.save();
+  ctx.translate(cx, cy);
+  const f = Math.round(size);
+  ctx.font = `800 ${f}px "Chakra Petch", sans-serif`;
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  const totalW = f * 3.15;
+  let x = -totalW * 0.5;
+  const parts: Array<[string, string]> = [
+    ['M', '#f8fafc'],
+    ['o', '#ef1b2d'],
+    ['bil ', '#f8fafc'],
+    ['1', '#ef1b2d'],
+  ];
+  for (const [txt, col] of parts) {
+    ctx.fillStyle = 'rgba(4, 12, 36, 0.45)';
+    ctx.fillText(txt, x, 2);
+    ctx.fillStyle = col;
+    ctx.fillText(txt, x, 0);
+    x += ctx.measureText(txt).width;
+  }
+  ctx.restore();
+}
+
 function drawPillBadge(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -791,45 +1191,62 @@ function drawSidepodMaps(
     }
 
     case 'bull': {
-      // Red Bull RB22: High-gloss deep navy + yellow sunburst disc + red charging bull + Ford Racing trim
-      ctx.fillStyle = '#071440';
+      // Red Bull RB22 (2026): High-gloss heritage royal-navy blue shifting to obsidian carbon,
+      // woven jacquard micro-pattern, Ford Racing blue & crimson/gold lower contour ribbon
+      const rbGrad = ctx.createLinearGradient(0, 0, w, h * 0.92);
+      rbGrad.addColorStop(0.0, '#0f349c');
+      rbGrad.addColorStop(0.45, '#091f63');
+      rbGrad.addColorStop(0.8, '#06133d');
+      rbGrad.addColorStop(1.0, '#040a20');
+      ctx.fillStyle = rbGrad;
+      ctx.fillRect(0, 0, w, h);
+
+      // Signature 2026 jacquard pattern subtly integrated into the gloss paint
+      drawRbJacquardPattern(ctx, w, h, 0.2);
+
+      // Exposed gloss-black carbon waist taper at rear & lower skirt
+      paintCarbonPoly((g, cw, ch) => {
+        g.beginPath();
+        g.moveTo(cw * 0.72, ch * 0.92);
+        g.lineTo(cw * 0.94, ch * 0.36);
+        g.lineTo(cw, ch * 0.28);
+        g.lineTo(cw, ch);
+        g.lineTo(0, ch);
+        g.lineTo(0, ch * 0.84);
+        g.closePath();
+      });
+
+      // Flowing Ford Racing electric blue aerodynamic lower wave
+      ctx.fillStyle = '#1d4ed8';
       ctx.beginPath();
-      ctx.moveTo(w * 0.54, 0);
-      ctx.lineTo(w, 0);
-      ctx.lineTo(w, h);
-      ctx.lineTo(w * 0.42, h);
+      ctx.moveTo(0, h * 0.78);
+      ctx.bezierCurveTo(w * 0.38, h * 0.78, w * 0.68, h * 0.68, w * 0.96, h * 0.38);
+      ctx.lineTo(w * 0.99, h * 0.48);
+      ctx.bezierCurveTo(w * 0.7, h * 0.79, w * 0.38, h * 0.88, 0, h * 0.86);
       ctx.closePath();
       ctx.fill();
 
-      // Yellow sunburst disc behind bull charge
-      ctx.fillStyle = accent;
+      // Razor-sharp white + crimson + sun-yellow heritage accent lines following the undercut
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+      ctx.lineWidth = 4;
       ctx.beginPath();
-      ctx.arc(w * 0.66, h * 0.44, 108, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Crisp yellow aerodynamic pinstripes
-      ctx.strokeStyle = accent;
-      ctx.lineWidth = 10;
-      ctx.beginPath();
-      ctx.moveTo(0, h * 0.16);
-      ctx.lineTo(w * 0.46, h * 0.16);
-      ctx.lineTo(w * 0.29, h * 0.72);
-      ctx.lineTo(0, h * 0.72);
+      ctx.moveTo(0, h * 0.78);
+      ctx.bezierCurveTo(w * 0.38, h * 0.78, w * 0.68, h * 0.68, w * 0.96, h * 0.38);
       ctx.stroke();
 
-      // Dynamic twin red diagonal chevrons toward rear
-      ctx.fillStyle = secondary;
+      ctx.strokeStyle = secondary;
+      ctx.lineWidth = 10;
       ctx.beginPath();
-      ctx.moveTo(w * 0.38, h * 0.8);
-      ctx.lineTo(w * 0.64, h * 0.08);
-      ctx.lineTo(w * 0.72, h * 0.08);
-      ctx.lineTo(w * 0.46, h * 0.8);
-      ctx.closePath();
-      ctx.fill();
+      ctx.moveTo(0, h * 0.835);
+      ctx.bezierCurveTo(w * 0.38, h * 0.835, w * 0.68, h * 0.735, w * 0.98, h * 0.435);
+      ctx.stroke();
 
-      // Subtle Ford Racing blue lower shoulder accent
-      ctx.fillStyle = '#2563eb';
-      ctx.fillRect(w * 0.04, h * 0.76, w * 0.22, 22);
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(0, h * 0.14);
+      ctx.bezierCurveTo(w * 0.36, h * 0.12, w * 0.68, h * 0.16, w * 0.98, h * 0.08);
+      ctx.stroke();
       break;
     }
 
@@ -1209,59 +1626,64 @@ function drawSidepodMaps(
 
     case 'valkyrie':
     default: {
-      // Valkyrie GP: Matte carbon black weave + twin razor electric cyan aero blades
+      // Valkyrie GP: Deep, saturated emerald racing green shifting seamlessly into electric teal & sapphire blue
+      const gbGrad = ctx.createLinearGradient(0, 0, w, h * 0.88);
+      gbGrad.addColorStop(0.0, '#008742');
+      gbGrad.addColorStop(0.36, '#00964f');
+      gbGrad.addColorStop(0.58, '#007d78');
+      gbGrad.addColorStop(0.78, '#0754a8');
+      gbGrad.addColorStop(1.0, '#06205c');
+      ctx.fillStyle = gbGrad;
+      ctx.fillRect(0, 0, w, h);
+
+      // Subtle sculpted shoulder sheen (clean, no busy stripes obscuring decals)
+      const topHighlight = ctx.createLinearGradient(0, 0, w * 0.8, h * 0.5);
+      topHighlight.addColorStop(0.0, 'rgba(34, 211, 108, 0.24)');
+      topHighlight.addColorStop(0.52, 'rgba(0, 175, 110, 0.08)');
+      topHighlight.addColorStop(1.0, 'rgba(14, 116, 224, 0.0)');
+      ctx.fillStyle = topHighlight;
+      ctx.fillRect(0, 0, w, h * 0.58);
+
+      // Single sleek lime-to-cyan contour pinstripe tracing the green-to-blue shift boundary
+      const ribbonGrad = ctx.createLinearGradient(w * 0.44, 0, w * 0.84, h);
+      ribbonGrad.addColorStop(0, '#4ade80');
+      ribbonGrad.addColorStop(0.55, '#00e6a8');
+      ribbonGrad.addColorStop(1, '#38bdf8');
+      ctx.fillStyle = ribbonGrad;
+      ctx.beginPath();
+      ctx.moveTo(w * 0.59, 0);
+      ctx.lineTo(w * 0.608, 0);
+      ctx.lineTo(w * 0.37, h);
+      ctx.lineTo(w * 0.352, h);
+      ctx.closePath();
+      ctx.fill();
+
+      // Exposed satin-carbon lower floor undercut edge matching real F1 aero floors
       paintCarbonPoly((g, cw, ch) => {
         g.beginPath();
-        g.rect(0, 0, cw, ch);
+        g.moveTo(0, ch * 0.85);
+        g.lineTo(cw * 0.52, ch * 0.82);
+        g.lineTo(cw, ch * 0.74);
+        g.lineTo(cw, ch);
+        g.lineTo(0, ch);
+        g.closePath();
       });
 
-      ctx.fillStyle = primary;
+      // Lower emerald-to-cyan ground-effect trim line along the carbon undercut lip
+      const skirtGrad = ctx.createLinearGradient(0, 0, w, 0);
+      skirtGrad.addColorStop(0, '#00e676');
+      skirtGrad.addColorStop(0.6, '#00d4b8');
+      skirtGrad.addColorStop(1, '#0ea5e9');
+      ctx.fillStyle = skirtGrad;
       ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.lineTo(w * 0.72, 0);
-      ctx.lineTo(w * 0.44, h);
-      ctx.lineTo(0, h);
+      ctx.moveTo(0, h * 0.845);
+      ctx.lineTo(w * 0.52, h * 0.815);
+      ctx.lineTo(w, h * 0.735);
+      ctx.lineTo(w, h * 0.76);
+      ctx.lineTo(w * 0.52, h * 0.84);
+      ctx.lineTo(0, h * 0.87);
       ctx.closePath();
       ctx.fill();
-
-      // Diagonal stealth carbon stripes
-      ctx.save();
-      ctx.globalAlpha = 0.25;
-      ctx.fillStyle = '#07090d';
-      for (let x = -h; x < w + h; x += 38) {
-        ctx.beginPath();
-        ctx.moveTo(x, 0);
-        ctx.lineTo(x + 16, 0);
-        ctx.lineTo(x + h * 0.35 + 16, h);
-        ctx.lineTo(x + h * 0.35, h);
-        ctx.closePath();
-        ctx.fill();
-      }
-      ctx.restore();
-
-      // Twin razor-sharp electric cyan aero blades
-      ctx.fillStyle = accent;
-      ctx.beginPath();
-      ctx.moveTo(w * 0.22, h);
-      ctx.lineTo(w * 0.54, 0);
-      ctx.lineTo(w * 0.62, 0);
-      ctx.lineTo(w * 0.3, h);
-      ctx.closePath();
-      ctx.fill();
-
-      ctx.globalAlpha = 0.85;
-      ctx.beginPath();
-      ctx.moveTo(w * 0.36, h);
-      ctx.lineTo(w * 0.68, 0);
-      ctx.lineTo(w * 0.72, 0);
-      ctx.lineTo(w * 0.4, h);
-      ctx.closePath();
-      ctx.fill();
-      ctx.globalAlpha = 1;
-
-      // Ground-effect cyan rail
-      ctx.fillStyle = accent;
-      ctx.fillRect(0, h - 28, w, 16);
       break;
     }
   }
@@ -1299,14 +1721,41 @@ function drawSidepodMaps(
       break;
     }
     case 'bull': {
-      const rxBull = 0.58;
-      drawUnstretched(ctx, drawMirroredX(rxBull), h * 0.44, sidepodScaleX(rxBull) * (isRight ? 1 : -1), 1, () => {
-        drawChargingBullSilhouette(ctx, 0, 0, 2.35, 2.35, secondary);
+      // Dominant crisp white ORACLE title wordmark cleanly centered on the jacquard blue flank
+      const rxOracle = 0.41;
+      drawUnstretched(ctx, drawMirroredX(rxOracle), h * 0.46, sidepodScaleX(rxOracle), 1, () => {
+        drawOracleWordmark(ctx, 0, 0, 122, '#f8fafc', 'center');
       });
-      const rxFord = 0.16;
-      drawUnstretched(ctx, drawMirroredX(rxFord), h * 0.7, sidepodScaleX(rxFord), 1, () => {
+      // Clean Ford oval on the blue forward lower panel
+      const rxFord = 0.2;
+      drawUnstretched(ctx, drawMirroredX(rxFord), h * 0.72, sidepodScaleX(rxFord), 1, () => {
         drawFordOval(ctx, 0, 0, 74, 34);
       });
+      // Mobil 1 technical partner on the upper forward shoulder
+      const rxMob = 0.23;
+      drawUnstretched(ctx, drawMirroredX(rxMob), h * 0.25, sidepodScaleX(rxMob), 1, () => {
+        drawMobil1Logo(ctx, 0, 0, 44);
+      });
+      // ROKT secondary wordmark on the lower mid-rear blue skirt
+      const rxRokt = 0.56;
+      drawUnstretched(ctx, drawMirroredX(rxRokt), h * 0.71, sidepodScaleX(rxRokt), 1, () => {
+        ctx.fillStyle = 'rgba(248, 250, 252, 0.92)';
+        ctx.font = '800 38px "Chakra Petch", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('ROKT', 0, 0);
+      });
+      // Gate.io partner on upper rear shoulder ahead of rear tire
+      const rxGate = 0.71;
+      drawUnstretched(ctx, drawMirroredX(rxGate), h * 0.28, sidepodScaleX(rxGate), 1, () => {
+        ctx.fillStyle = 'rgba(226, 232, 240, 0.9)';
+        ctx.font = '700 36px "Chakra Petch", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('Gate.io', 0, 0);
+      });
+      drawPanelSeamsAndFasteners(ctx, w, h, [0.3, 0.72]);
+      drawClearcoatIntegrationPass(ctx, w, h);
       break;
     }
     case 'emerald': {
@@ -1430,13 +1879,33 @@ function drawSidepodMaps(
     }
     case 'valkyrie':
     default: {
-      drawUnstretched(ctx, drawMirroredX(anchorRx), h * 0.44, sidepodScaleX(0.28), 1, () => {
-        ctx.fillStyle = '#f8fafc';
-        ctx.font = 'italic 800 76px "Chakra Petch", sans-serif';
-        ctx.textAlign = align;
-        ctx.textBaseline = 'middle';
-        ctx.fillText('VALKYRIE', 0, 0);
+      // Seamless painted-in sponsors scaled boldly to physical flank proportions (un-mirrored!)
+      const rxRb = 0.14;
+      drawUnstretched(ctx, drawMirroredX(rxRb), h * 0.34, sidepodScaleX(rxRb), 1, () => {
+        drawRbRacingBadge(ctx, 0, 0, 122, 'center');
       });
+
+      // Hero Monster Energy claw + wordmark flowing across the emerald-to-teal main flank
+      const rxMon = 0.42;
+      drawUnstretched(ctx, drawMirroredX(rxMon), h * 0.42, sidepodScaleX(rxMon), 1, () => {
+        drawMonsterLockup(ctx, 0, 0, 118, true, 'center');
+      });
+
+      // Forged-wheel BBS emblem placed cleanly on the visible sapphire-blue panel forward of the rear tire
+      const rxBbs = 0.68;
+      drawUnstretched(ctx, drawMirroredX(rxBbs), h * 0.44, sidepodScaleX(rxBbs), 1, () => {
+        drawBbsLogo(ctx, 0, 0, 108, true);
+      });
+
+      // Pirelli lockup grounded clearly along the lower emerald-to-teal skirt
+      const rxPir = 0.3;
+      drawUnstretched(ctx, drawMirroredX(rxPir), h * 0.74, sidepodScaleX(rxPir), 1, () => {
+        drawPirelliLogo(ctx, 0, 0, 88, 'center');
+      });
+
+      // Re-apply subtle panel seams, fasteners & clearcoat reflection sweep *over* decals
+      drawPanelSeamsAndFasteners(ctx, w, h, [0.3, 0.72]);
+      drawClearcoatIntegrationPass(ctx, w, h);
       break;
     }
   }
@@ -1498,24 +1967,54 @@ function drawEngineCoverTexture(team: TeamLivery, side: 'right' | 'left', maxAni
       ctx.fillStyle = team.accent;
       ctx.fillRect(0, h * 0.14, w, 14);
       break;
-    case 'bull':
+    case 'bull': {
+      // High-gloss RB22 heritage blue -> deep midnight navy engine cover with subtle jacquard weave
+      const ecGrad = ctx.createLinearGradient(0, 0, w, h * 0.85);
+      ecGrad.addColorStop(0.0, '#1036a3');
+      ecGrad.addColorStop(0.46, '#081b5c');
+      ecGrad.addColorStop(0.84, '#051033');
+      ecGrad.addColorStop(1.0, '#04081a');
+      ctx.fillStyle = ecGrad;
+      ctx.fillRect(0, 0, w, h);
+
+      drawRbJacquardPattern(ctx, w, h, 0.22);
+
+      // Sleek yellow airbox scoop flare with crisp white & crimson hairline contour
       ctx.fillStyle = team.accent;
       ctx.beginPath();
       ctx.moveTo(0, 0);
-      ctx.lineTo(w * 0.36, 0);
-      ctx.lineTo(w * 0.22, h * 0.42);
-      ctx.lineTo(0, h * 0.42);
+      ctx.lineTo(w * 0.26, 0);
+      ctx.quadraticCurveTo(w * 0.16, h * 0.28, 0, h * 0.34);
       ctx.closePath();
       ctx.fill();
+
+      ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(w * 0.26, 0);
+      ctx.quadraticCurveTo(w * 0.16, h * 0.28, 0, h * 0.34);
+      ctx.stroke();
+
+      // Dynamic Ford Racing blue & crimson trailing tail slash behind the sunburst bull
+      ctx.fillStyle = '#1d4ed8';
+      ctx.beginPath();
+      ctx.moveTo(w * 0.56, h);
+      ctx.lineTo(w * 0.82, 0);
+      ctx.lineTo(w * 0.9, 0);
+      ctx.lineTo(w * 0.64, h);
+      ctx.closePath();
+      ctx.fill();
+
       ctx.fillStyle = team.secondary;
       ctx.beginPath();
-      ctx.moveTo(w * 0.32, h);
-      ctx.lineTo(w * 0.68, 0);
-      ctx.lineTo(w * 0.82, 0);
-      ctx.lineTo(w * 0.46, h);
+      ctx.moveTo(w * 0.62, h);
+      ctx.lineTo(w * 0.88, 0);
+      ctx.lineTo(w * 0.95, 0);
+      ctx.lineTo(w * 0.69, h);
       ctx.closePath();
       ctx.fill();
       break;
+    }
     case 'silver':
       // Deep obsidian carbon W17 engine cover + high-density gleaming diamond silver starfield + Petronas lower ribbon
       ctx.fillStyle = '#080a0e';
@@ -1641,17 +2140,40 @@ function drawEngineCoverTexture(team: TeamLivery, side: 'right' | 'left', maxAni
       break;
     }
     case 'valkyrie':
-    default:
-      drawCarbonWeave(ctx, w, h, 0.38);
-      ctx.fillStyle = team.accent;
+    default: {
+      // Deep emerald shoulder smoothly transitioning through teal into sapphire-blue engine cover tail
+      const engGrad = ctx.createLinearGradient(0, 0, w, h * 0.88);
+      engGrad.addColorStop(0.0, '#008742');
+      engGrad.addColorStop(0.42, '#00856f');
+      engGrad.addColorStop(0.74, '#0754a8');
+      engGrad.addColorStop(1.0, '#051f59');
+      ctx.fillStyle = engGrad;
+      ctx.fillRect(0, 0, w, h);
+
+      // Sleek emerald-to-cyan contour rib
+      ctx.fillStyle = '#00e676';
       ctx.beginPath();
-      ctx.moveTo(w * 0.3, h);
+      ctx.moveTo(w * 0.38, h);
       ctx.lineTo(w * 0.56, 0);
-      ctx.lineTo(w * 0.66, 0);
-      ctx.lineTo(w * 0.4, h);
+      ctx.lineTo(w * 0.585, 0);
+      ctx.lineTo(w * 0.405, h);
       ctx.closePath();
       ctx.fill();
+
+      ctx.fillStyle = '#38bdf8';
+      ctx.globalAlpha = 0.6;
+      ctx.beginPath();
+      ctx.moveTo(w * 0.64, h);
+      ctx.lineTo(w * 0.82, 0);
+      ctx.lineTo(w * 0.84, 0);
+      ctx.lineTo(w * 0.66, h);
+      ctx.closePath();
+      ctx.fill();
+      ctx.globalAlpha = 1;
+
+      drawCarbonWeave(ctx, w, h, 0.12);
       break;
+    }
   }
 
   drawSurfaceShading(ctx, w, h, team.paintFinish);
@@ -1682,6 +2204,28 @@ function drawEngineCoverTexture(team: TeamLivery, side: 'right' | 'left', maxAni
       ctx.textBaseline = 'middle';
       ctx.fillText('SOLERA', 0, 0);
     });
+  } else if (team.id === 'bull') {
+    // Hero iconic upright white-outlined charging red bull + blazing yellow sunburst on the engine cover!
+    const rxSun = 0.37;
+    drawUnstretched(ctx, isRight ? w * rxSun : w * (1 - rxSun), h * 0.45, engineCoverScaleX(rxSun), 1, () => {
+      drawRedBullSunLogo(ctx, 0, 0, 290, isRight ? 'single-right' : 'single-left');
+    });
+    const rxFordEc = 0.66;
+    drawUnstretched(ctx, isRight ? w * rxFordEc : w * (1 - rxFordEc), h * 0.72, engineCoverScaleX(rxFordEc), 1, () => {
+      drawFordOval(ctx, 0, 0, 74, 34);
+    });
+    drawClearcoatIntegrationPass(ctx, w, h);
+  } else if (team.id === 'valkyrie') {
+    // Bold RB sun-ring badge & Monster claw mark integrated right into the green-to-blue engine cover
+    const rxRb = 0.28;
+    drawUnstretched(ctx, isRight ? w * rxRb : w * (1 - rxRb), h * 0.44, engineCoverScaleX(rxRb), 1, () => {
+      drawRbRacingBadge(ctx, 0, 0, 152, 'center');
+    });
+    const rxClaw = 0.5;
+    drawUnstretched(ctx, isRight ? w * rxClaw : w * (1 - rxClaw), h * 0.46, engineCoverScaleX(rxClaw), 1, () => {
+      drawMonsterClawMark(ctx, 0, 0, 148, '#70ff38');
+    });
+    drawClearcoatIntegrationPass(ctx, w, h);
   }
 
   return makeColorTex(c, maxAniso);
@@ -1729,23 +2273,70 @@ function drawNoseWrapMaps(
       });
       break;
 
-    case 'bull':
-      // Iconic Red Bull RB22 yellow nosecone tapering back into glossy deep navy
+    case 'bull': {
+      // Glossy RB22 heritage blue nose with jacquard micro-pattern, obsidian cheeks,
+      // crisp sun-yellow tip with white/crimson border, twin charging bull logo & Ford/Mobil 1 decals
+      const ng = ctx.createLinearGradient(0, 0, 0, h);
+      ng.addColorStop(0.0, '#0f349c');
+      ng.addColorStop(0.52, '#091f63');
+      ng.addColorStop(1.0, '#050f30');
+      ctx.fillStyle = ng;
+      ctx.fillRect(0, 0, w, h);
+      drawRbJacquardPattern(ctx, w, h, 0.2);
+
+      // Sleek obsidian-navy outer cheek shading for sculpted depth
+      ctx.fillStyle = 'rgba(4, 10, 30, 0.78)';
+      ctx.fillRect(0, 0, w * 0.14, h);
+      ctx.fillRect(w * 0.86, 0, w * 0.14, h);
+
+      // Parabolic saturated sun-yellow nose tip framed by crisp white & crimson contour
       ctx.fillStyle = team.accent;
       ctx.beginPath();
       ctx.moveTo(0, 0);
       ctx.lineTo(w, 0);
-      ctx.lineTo(w * 0.84, h * 0.24);
-      ctx.lineTo(w * 0.5, h * 0.34);
-      ctx.lineTo(w * 0.16, h * 0.24);
+      ctx.lineTo(w * 0.88, h * 0.12);
+      ctx.quadraticCurveTo(w * 0.5, h * 0.24, w * 0.12, h * 0.12);
       ctx.closePath();
       ctx.fill();
-      ctx.fillStyle = team.secondary;
-      ctx.fillRect(w * 0.47, h * 0.32, w * 0.06, h * 0.44);
-      ctx.fillStyle = team.accent;
-      ctx.fillRect(w * 0.12, h * 0.26, 14, h * 0.74);
-      ctx.fillRect(w * 0.88 - 14, h * 0.26, 14, h * 0.74);
+
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(w * 0.12, h * 0.12);
+      ctx.quadraticCurveTo(w * 0.5, h * 0.24, w * 0.88, h * 0.12);
+      ctx.stroke();
+
+      ctx.strokeStyle = team.secondary;
+      ctx.lineWidth = 10;
+      ctx.beginPath();
+      ctx.moveTo(w * 0.1, h * 0.135);
+      ctx.quadraticCurveTo(w * 0.5, h * 0.26, w * 0.9, h * 0.135);
+      ctx.stroke();
+
+      // Subtle Ford Racing blue & crimson hairline side trim along monocoque edge
+      ctx.fillStyle = '#1d4ed8';
+      ctx.fillRect(w * 0.14, h * 0.26, 8, h * 0.74);
+      ctx.fillRect(w * 0.86 - 8, h * 0.26, 8, h * 0.74);
+
+      // Twin opposing white-outlined charging bulls + yellow sunburst logo on the nosecone
+      drawUnstretched(ctx, w * 0.5, h * 0.3, 1, noseScaleY(0.3), () => {
+        drawRedBullSunLogo(ctx, 0, 0, 178, 'twin');
+      });
+
+      // Clean Ford oval & Mobil 1 decals aligned below the racing number (#1 sits ~0.40..0.48)
+      drawUnstretched(ctx, w * 0.5, h * 0.58, 1, noseScaleY(0.58), () => {
+        drawFordOval(ctx, 0, 0, 92, 42);
+      });
+      drawUnstretched(ctx, w * 0.5, h * 0.7, 1, noseScaleY(0.7), () => {
+        drawMobil1Logo(ctx, 0, 0, 56);
+      });
+      drawUnstretched(ctx, w * 0.5, h * 0.81, 1, noseScaleY(0.81), () => {
+        drawOracleWordmark(ctx, 0, 0, 54, 'rgba(248,250,252,0.92)', 'center');
+      });
+
+      drawClearcoatIntegrationPass(ctx, w, h);
       break;
+    }
 
     case 'papaya':
       // McLaren MCL40 diagonal papaya nose + exposed anthracite flanks
@@ -1918,27 +2509,64 @@ function drawNoseWrapMaps(
       break;
 
     case 'valkyrie':
-    default:
-      drawCarbonWeave(ctx, w, h, 0.35);
-      drawUnstretched(ctx, w * 0.5, h * 0.18, 1, noseScaleY(0.18), () => {
-        drawValkyrieMark(ctx, 0, 0, 110, team.accent);
+    default: {
+      // Deep saturated emerald green shifting smoothly down the nosecone into sapphire blue at the tip
+      const noseGrad = ctx.createLinearGradient(0, h, 0, 0);
+      noseGrad.addColorStop(0.0, '#008742');
+      noseGrad.addColorStop(0.45, '#00964f');
+      noseGrad.addColorStop(0.74, '#0754a8');
+      noseGrad.addColorStop(1.0, '#06205c');
+      ctx.fillStyle = noseGrad;
+      ctx.fillRect(0, 0, w, h);
+
+      // Subtle glossy lime-to-cyan contour pinstripes converging toward the nose tip
+      const stripeG = ctx.createLinearGradient(0, h, 0, 0);
+      stripeG.addColorStop(0, '#4ade80');
+      stripeG.addColorStop(0.65, '#00e6a8');
+      stripeG.addColorStop(1, '#38bdf8');
+      ctx.fillStyle = stripeG;
+      ctx.beginPath();
+      ctx.moveTo(w * 0.14, h * 0.96);
+      ctx.lineTo(w * 0.19, h * 0.96);
+      ctx.lineTo(w * 0.24, h * 0.06);
+      ctx.lineTo(w * 0.19, h * 0.06);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(w * 0.86, h * 0.96);
+      ctx.lineTo(w * 0.81, h * 0.96);
+      ctx.lineTo(w * 0.76, h * 0.06);
+      ctx.lineTo(w * 0.81, h * 0.06);
+      ctx.closePath();
+      ctx.fill();
+
+      // Integrated nosecone sponsor stack beneath clearcoat
+      drawUnstretched(ctx, w * 0.5, h * 0.13, 1, noseScaleY(0.13), () => {
+        drawPirelliLogo(ctx, 0, 0, 88, 'center');
       });
-      ctx.fillStyle = team.accent;
+      drawUnstretched(ctx, w * 0.5, h * 0.27, 1, noseScaleY(0.27), () => {
+        drawBbsLogo(ctx, 0, 0, 86, true);
+      });
+      drawUnstretched(ctx, w * 0.5, h * 0.44, 1, noseScaleY(0.44), () => {
+        drawMonsterClawMark(ctx, 0, 0, 112, '#70ff38');
+      });
+      drawUnstretched(ctx, w * 0.5, h * 0.62, 1, noseScaleY(0.62), () => {
+        drawValkyrieMark(ctx, 0, 0, 96, '#e0f2fe');
+      });
+      drawUnstretched(ctx, w * 0.5, h * 0.78, 1, noseScaleY(0.78), () => {
+        drawRbRacingBadge(ctx, 0, 0, 102, 'center');
+      });
+
+      // Unify paint and decals with subtle clearcoat highlight sweep & panel joint
+      ctx.strokeStyle = 'rgba(2, 16, 28, 0.34)';
+      ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.moveTo(w * 0.18, h * 0.08);
-      ctx.lineTo(w * 0.28, h * 0.08);
-      ctx.lineTo(w * 0.12, h * 0.88);
-      ctx.lineTo(w * 0.04, h * 0.88);
-      ctx.closePath();
-      ctx.fill();
-      ctx.beginPath();
-      ctx.moveTo(w * 0.82, h * 0.08);
-      ctx.lineTo(w * 0.72, h * 0.08);
-      ctx.lineTo(w * 0.88, h * 0.88);
-      ctx.lineTo(w * 0.96, h * 0.88);
-      ctx.closePath();
-      ctx.fill();
+      ctx.moveTo(w * 0.12, h * 0.36);
+      ctx.lineTo(w * 0.88, h * 0.36);
+      ctx.stroke();
+      drawClearcoatIntegrationPass(ctx, w, h);
       break;
+    }
   }
 
   return {
@@ -2015,15 +2643,14 @@ function drawRearWingFlapTexture(team: TeamLivery, maxAniso: number): THREE.Canv
         drawOkxMark(ctx, 0, 2, 96, '#0f172a');
         break;
       case 'bull':
-        ctx.fillStyle = team.accent;
-        ctx.beginPath();
-        ctx.arc(0, 0, 96, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = team.secondary;
-        ctx.font = 'italic 800 72px "Chakra Petch", sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText('RED BULL', 0, 4);
+        // Authentic RB22 rear wing flap: bold crisp white ORACLE wordmark flanked by crimson/gold speed ticks
+        ctx.fillStyle = '#d90f2b';
+        ctx.fillRect(-460, -8, 66, 16);
+        ctx.fillRect(394, -8, 66, 16);
+        ctx.fillStyle = '#ffb800';
+        ctx.fillRect(-460, 12, 44, 8);
+        ctx.fillRect(416, 12, 44, 8);
+        drawOracleWordmark(ctx, 0, 2, 134, '#f8fafc', 'center');
         break;
       case 'silver':
         // Authentic W17 rear wing flap: bold metallic CROWDSTRIKE wordmark on jet-black carbon (Photos 2 & 3)
@@ -2058,15 +2685,34 @@ function drawRearWingFlapTexture(team: TeamLivery, maxAniso: number): THREE.Canv
         ctx.fillText('VCARB', 0, 4);
         break;
       case 'valkyrie':
-      default:
-        ctx.fillStyle = team.accent;
-        ctx.font = 'italic 800 108px "Chakra Petch", sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText('VALKYRIE', 0, 4);
+      default: {
+        // Horizontal emerald-to-cobalt gradient flap painted with Monster + RB + Pirelli decals
+        ctx.save();
+        ctx.restore();
         break;
+      }
     }
   });
+
+  if (team.id === 'valkyrie') {
+    const rwGrad = ctx.createLinearGradient(0, 0, w, 0);
+    rwGrad.addColorStop(0, '#00a859');
+    rwGrad.addColorStop(0.55, '#009382');
+    rwGrad.addColorStop(1, '#0b3b8c');
+    ctx.fillStyle = rwGrad;
+    ctx.fillRect(0, 16, w, h - 32);
+    ctx.fillStyle = '#00e676';
+    ctx.fillRect(0, 0, w, 16);
+    ctx.fillStyle = '#0ea5e9';
+    ctx.fillRect(0, h - 16, w, 16);
+
+    drawUnstretched(ctx, w * 0.5, h * 0.5, RW_FLAP_SCALE_X, 1, () => {
+      drawMonsterLockup(ctx, 0, 2, 128, true, 'center');
+      drawRbRacingBadge(ctx, -430, 0, 118, 'center');
+      drawBbsLogo(ctx, 430, 0, 96, true);
+    });
+    drawClearcoatIntegrationPass(ctx, w, h);
+  }
 
   return makeColorTex(c, maxAniso);
 }
@@ -2146,6 +2792,48 @@ function drawRearWingEndplateTexture(team: TeamLivery, side: 'right' | 'left', m
     ctx.fillText('CROWDSTRIKE', size * 0.5, size * 0.52);
     drawPetronasDroplet(ctx, size * 0.5, size * 0.76, 68, '#00e2cf');
     ctx.restore();
+  } else if (team.id === 'bull') {
+    // Sleek glossy RB22 navy-carbon endplate with jacquard weave, crimson/gold top slash,
+    // white-outlined charging sunburst bull, italic #1 & Ford oval
+    const epGrad = ctx.createLinearGradient(0, 0, size, size);
+    epGrad.addColorStop(0, '#0d2c87');
+    epGrad.addColorStop(0.6, '#07143b');
+    epGrad.addColorStop(1, '#040a1f');
+    ctx.fillStyle = epGrad;
+    ctx.fillRect(0, 0, size, size);
+    drawRbJacquardPattern(ctx, size, size, 0.22);
+
+    ctx.fillStyle = team.secondary;
+    ctx.fillRect(0, 0, size, 24);
+    ctx.fillStyle = team.accent;
+    ctx.fillRect(0, 24, size, 10);
+
+    drawRedBullSunLogo(ctx, size * 0.5, size * 0.34, 154, isRight ? 'single-right' : 'single-left');
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'italic 800 108px "Chakra Petch", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(team.number), size * 0.5, size * 0.63);
+
+    drawFordOval(ctx, size * 0.5, size * 0.84, 72, 30);
+    drawClearcoatIntegrationPass(ctx, size, size);
+  } else if (team.id === 'valkyrie') {
+    // Emerald-to-sapphire gradient rear wing endplate with Monster claw, Pirelli, BBS & #9 integrated
+    const epGrad = ctx.createLinearGradient(0, 0, size, size);
+    epGrad.addColorStop(0, '#00b85c');
+    epGrad.addColorStop(0.52, '#008c8a');
+    epGrad.addColorStop(1, '#082766');
+    ctx.fillStyle = epGrad;
+    ctx.fillRect(0, 0, size, size);
+    ctx.fillStyle = '#00e676';
+    ctx.fillRect(0, 0, size, 22);
+    ctx.fillStyle = '#0ea5e9';
+    ctx.fillRect(0, size - 24, size, 24);
+    drawMonsterClawMark(ctx, size * 0.5, size * 0.34, 138, '#70ff38');
+    drawPirelliLogo(ctx, size * 0.5, size * 0.64, 96, 'center');
+    drawBbsLogo(ctx, size * 0.5, size * 0.84, 86, true);
+    drawClearcoatIntegrationPass(ctx, size, size);
   } else {
     const ink = contrastInk(team.id === 'cadillac' ? (isRight ? team.primary : team.secondary) : bg);
     ctx.save();
@@ -2230,6 +2918,63 @@ function drawWheelCoverTexture(team: TeamLivery, maxAniso: number): THREE.Canvas
     ctx.stroke();
   }
 
+  if (team.id === 'valkyrie') {
+    // Forged BBS aero wheel cover with emerald-to-blue radial trim ring
+    const wg = ctx.createRadialGradient(cx, cy, 18, cx, cy, 126);
+    wg.addColorStop(0, '#0f172a');
+    wg.addColorStop(0.58, '#0b2e5e');
+    wg.addColorStop(0.86, '#052b22');
+    wg.addColorStop(1, '#081822');
+    ctx.fillStyle = wg;
+    ctx.fillRect(0, 0, size, size);
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(a);
+      ctx.fillStyle = i % 2 === 0 ? '#94a3b8' : '#334155';
+      ctx.fillRect(-7, 28, 14, 82);
+      ctx.restore();
+    }
+    const rimGrad = ctx.createLinearGradient(0, 0, size, size);
+    rimGrad.addColorStop(0, '#00e676');
+    rimGrad.addColorStop(1, '#0ea5e9');
+    ctx.strokeStyle = rimGrad;
+    ctx.lineWidth = 8;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 110, 0, Math.PI * 2);
+    ctx.stroke();
+    drawBbsLogo(ctx, cx, cy - 66, 36, true);
+    drawBbsLogo(ctx, cx, cy + 66, 36, true);
+  } else if (team.id === 'bull') {
+    // Sleek satin carbon RB22 aero wheel cover with anodized navy center & crimson/gold rim ring
+    const wg = ctx.createRadialGradient(cx, cy, 16, cx, cy, 126);
+    wg.addColorStop(0, '#0b1636');
+    wg.addColorStop(0.55, '#111827');
+    wg.addColorStop(1, '#05080f');
+    ctx.fillStyle = wg;
+    ctx.fillRect(0, 0, size, size);
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(a);
+      ctx.fillStyle = i % 2 === 0 ? '#334155' : '#1e293b';
+      ctx.fillRect(-7, 28, 14, 80);
+      ctx.restore();
+    }
+    ctx.strokeStyle = '#d90f2b';
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 111, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = '#ffb800';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 102, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
   ctx.fillStyle = '#0b0e14';
   ctx.beginPath();
   ctx.arc(cx, cy, 34, 0, Math.PI * 2);
@@ -2270,6 +3015,38 @@ function drawFinNumberTex(team: TeamLivery, maxAniso: number): THREE.CanvasTextu
     ctx.textAlign = 'right';
     ctx.textBaseline = 'top';
     ctx.fillText(team.driverCode, w - 22, 18);
+    return makeColorTex(c, maxAniso);
+  }
+
+  if (team.id === 'bull') {
+    // Sleek RB22 deep navy jacquard shark fin with crimson/gold top stripe & crisp white #1 / VER
+    const fg = ctx.createLinearGradient(0, 0, w, h);
+    fg.addColorStop(0, '#0d2c87');
+    fg.addColorStop(0.6, '#081742');
+    fg.addColorStop(1, '#040a1f');
+    ctx.fillStyle = fg;
+    ctx.fillRect(0, 0, w, h);
+    drawRbJacquardPattern(ctx, w, h, 0.18);
+
+    ctx.fillStyle = '#d90f2b';
+    ctx.fillRect(0, 0, w, 12);
+    ctx.fillStyle = '#ffb800';
+    ctx.fillRect(0, 12, w, 6);
+
+    ctx.font = 'italic 800 112px "Chakra Petch", sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 7;
+    ctx.strokeStyle = '#ffb800';
+    ctx.strokeText(String(team.number), 38, h * 0.58);
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillText(String(team.number), 38, h * 0.58);
+
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.94)';
+    ctx.font = 'italic 800 38px "Chakra Petch", sans-serif';
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'top';
+    ctx.fillText(team.driverCode, w - 28, 28);
     return makeColorTex(c, maxAniso);
   }
 

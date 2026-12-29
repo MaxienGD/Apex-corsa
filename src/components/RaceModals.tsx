@@ -314,10 +314,11 @@ export const FinishModal: React.FC<FinishModalProps> = ({
           )}
           <button
             type="button"
+            data-finish-garage="true"
             onClick={onTitle}
-            className="h-11 [@media(max-height:520px)]:h-9 px-4 rounded border border-white/15 hover:bg-white/5 text-slate-300 font-semibold text-sm cursor-pointer"
+            className="h-11 [@media(max-height:520px)]:h-9 px-4 rounded border border-white/25 bg-white/10 hover:bg-white/20 text-white font-display font-bold uppercase tracking-wider text-xs cursor-pointer"
           >
-            Menu
+            Back to Garage
           </button>
         </div>
       </div>

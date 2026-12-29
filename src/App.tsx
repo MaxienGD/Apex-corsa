@@ -4,6 +4,22 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import { auth, googleProvider } from './firebase';
+import {
+  buildProgressFingerprint,
+  deriveInitialUsername,
+  mergeProgress,
+  sanitizeProgressPayload,
+  validateUsernameInput,
+} from './game/accountValidation';
+import {
+  createCloudAccount,
+  fetchCloudAccount,
+  saveCloudProgress,
+  updateCloudUsername,
+} from './game/cloudAccount';
+import { submitLeaderboardLap, syncAllRecordsToLeaderboard } from './game/leaderboard';
 import {
   ChampionshipSeason,
   computeDriverStandings,
@@ -23,6 +39,7 @@ import {
   loadStoryState,
   saveChampionship,
   saveCustomLiveries,
+  saveRecordsMap,
   saveStoryState,
 } from './game/storage';
 import {
@@ -42,6 +59,8 @@ import {
   VALKYRIE_TEAM_ID,
 } from './game/storyMode';
 import { GameState, HudSnapshot, RaceConfig, RecordsMap, TEAMS } from './game/types';
+import { getCompletedEpisodesCount } from './game/storyMode';
+import { AccountModal, AccountSyncState } from './components/AccountModal';
 import { ChampionshipModal } from './components/ChampionshipModal';
 import { LoadingScreen } from './components/LoadingScreen';
 import { MainMenu } from './components/MainMenu';
@@ -94,6 +113,7 @@ export default function App() {
   const [transitionPhase, setTransitionPhase] = useState<ScreenTransitionPhase>('idle');
   const [hud, setHud] = useState<HudSnapshot | null>(null);
   const [records, setRecords] = useState<RecordsMap>(() => loadRecords());
+  const recordsRef = useRef<RecordsMap>(records);
   const [customLiveries, setCustomLiveries] = useState<CustomLiveriesMap>(() => loadCustomLiveries());
   const customLiveriesRef = useRef<CustomLiveriesMap>(customLiveries);
   const [championship, setChampionship] = useState<ChampionshipSeason | null>(() => loadChampionship());
@@ -113,6 +133,18 @@ export default function App() {
   const radioClearTimerRef = useRef<number>(0);
   const storyFiredTriggersRef = useRef<Set<string>>(new Set());
   const episodeStartStatsRef = useRef<{ loyalty: number; respect: number }>({ loyalty: 50, respect: 50 });
+
+  // Cloud account & sync state
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const authUserRef = useRef<User | null>(null);
+  const accountLoadedRef = useRef(false);
+  const lastSyncedFingerprintRef = useRef('');
+  const syncTimerRef = useRef<number>(0);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [syncState, setSyncState] = useState<AccountSyncState>('idle');
+  const [syncError, setSyncError] = useState<string | null>(null);
 
   const [photoSettings, setPhotoSettings] = useState<PhotoSettings>(DEFAULT_PHOTO_SETTINGS);
 
@@ -134,6 +166,10 @@ export default function App() {
   }, [titleView]);
 
   useEffect(() => {
+    recordsRef.current = records;
+  }, [records]);
+
+  useEffect(() => {
     customLiveriesRef.current = customLiveries;
   }, [customLiveries]);
 
@@ -144,6 +180,200 @@ export default function App() {
   useEffect(() => {
     storyStateRef.current = storyState;
   }, [storyState]);
+
+  const buildLocalPayload = useCallback(() => {
+    return sanitizeProgressPayload({
+      username: storyStateRef.current.playerUsername,
+      records: recordsRef.current,
+      customLiveries: customLiveriesRef.current,
+      storyState: storyStateRef.current,
+      championship: championshipRef.current,
+    });
+  }, []);
+
+  const applyPayloadLocally = useCallback((payload: ReturnType<typeof sanitizeProgressPayload>) => {
+    recordsRef.current = payload.records;
+    setRecords(payload.records);
+    saveRecordsMap(payload.records);
+
+    customLiveriesRef.current = payload.customLiveries;
+    setCustomLiveries(payload.customLiveries);
+    saveCustomLiveries(payload.customLiveries);
+    engineRef.current?.setCustomLiveries(payload.customLiveries);
+
+    storyStateRef.current = payload.storyState;
+    setStoryState(payload.storyState);
+    saveStoryState(payload.storyState);
+
+    championshipRef.current = payload.championship;
+    setChampionship(payload.championship);
+    saveChampionship(payload.championship);
+  }, []);
+
+  const flushCloudSync = useCallback(async () => {
+    const user = authUserRef.current;
+    if (!user || !accountLoadedRef.current) return;
+    const payload = buildLocalPayload();
+    const fp = buildProgressFingerprint(payload);
+    if (fp === lastSyncedFingerprintRef.current) return;
+
+    setSyncState('syncing');
+    setSyncError(null);
+    try {
+      await saveCloudProgress(user.uid, payload);
+      lastSyncedFingerprintRef.current = fp;
+      setSyncState('saved');
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      setSyncState('error');
+      setSyncError(
+        msg.includes('Quota exceeded')
+          ? 'Cloud daily limit reached — progress is saved on this device.'
+          : 'Could not sync progress right now.'
+      );
+    }
+  }, [buildLocalPayload]);
+
+  const scheduleCloudSync = useCallback(() => {
+    if (!authUserRef.current || !accountLoadedRef.current) return;
+    window.clearTimeout(syncTimerRef.current);
+    syncTimerRef.current = window.setTimeout(() => {
+      void flushCloudSync();
+    }, 1500);
+  }, [flushCloudSync]);
+
+  // Subscribe to Firebase Auth state & hydrate/merge cloud progress cleanly once per sign-in
+  useEffect(() => {
+    let active = true;
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      if (!active) return;
+      window.clearTimeout(syncTimerRef.current);
+      authUserRef.current = user;
+      setAuthUser(user);
+      accountLoadedRef.current = false;
+      setSyncError(null);
+
+      if (!user) {
+        lastSyncedFingerprintRef.current = '';
+        setSyncState('idle');
+        return;
+      }
+
+      setSyncState('syncing');
+      try {
+        const localPayload = buildLocalPayload();
+        const existing = await fetchCloudAccount(user.uid);
+        if (!active) return;
+
+        if (existing) {
+          const merged = mergeProgress(localPayload, existing);
+          applyPayloadLocally(merged);
+          const mergedFp = buildProgressFingerprint(merged);
+          const existingFp = buildProgressFingerprint(existing);
+          if (mergedFp !== existingFp) {
+            await saveCloudProgress(user.uid, merged);
+          }
+          lastSyncedFingerprintRef.current = mergedFp;
+        } else {
+          const initialName = deriveInitialUsername(localPayload.username, user.displayName);
+          const seeded = sanitizeProgressPayload({
+            ...localPayload,
+            username: initialName,
+            storyState: { ...localPayload.storyState, playerUsername: initialName },
+          });
+          await createCloudAccount(user.uid, seeded);
+          if (!active) return;
+          applyPayloadLocally(seeded);
+          lastSyncedFingerprintRef.current = buildProgressFingerprint(seeded);
+        }
+
+        accountLoadedRef.current = true;
+        setSyncState('saved');
+        // Push existing personal records to the global per-track leaderboards
+        void syncAllRecordsToLeaderboard(user.uid, storyStateRef.current.playerUsername, recordsRef.current);
+      } catch (error) {
+        if (!active) return;
+        const msg = error instanceof Error ? error.message : String(error);
+        setSyncState('error');
+        setSyncError(
+          msg.includes('Quota exceeded')
+            ? 'Cloud daily limit reached — try again tomorrow.'
+            : 'Could not load saved account data.'
+        );
+      }
+    });
+
+    return () => {
+      active = false;
+      window.clearTimeout(syncTimerRef.current);
+      unsubscribe();
+    };
+  }, [applyPayloadLocally, buildLocalPayload]);
+
+  const handleSignIn = async () => {
+    setAuthBusy(true);
+    setAuthError(null);
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (error) {
+      const code = (error as { code?: string })?.code ?? '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        setAuthError(null);
+      } else if (code === 'auth/popup-blocked') {
+        setAuthError('Allow popups in your browser to sign in with Google.');
+      } else {
+        setAuthError('Sign-in failed. Please try again.');
+      }
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    window.clearTimeout(syncTimerRef.current);
+    accountLoadedRef.current = false;
+    try {
+      await signOut(auth);
+      setAccountOpen(false);
+    } catch {
+      setAuthError('Could not sign out right now.');
+    }
+  };
+
+  const handleSaveAccountUsername = async (nextUsername: string): Promise<boolean> => {
+    const check = validateUsernameInput(nextUsername);
+    if (!check.valid) return false;
+
+    const updatedStory: StoryState = {
+      ...storyStateRef.current,
+      playerUsername: check.value,
+    };
+    storyStateRef.current = updatedStory;
+    setStoryState(updatedStory);
+    saveStoryState(updatedStory);
+
+    const user = authUserRef.current;
+    if (!user || !accountLoadedRef.current) return true;
+
+    setSyncState('syncing');
+    setSyncError(null);
+    try {
+      await updateCloudUsername(user.uid, check.value, updatedStory);
+      lastSyncedFingerprintRef.current = buildProgressFingerprint(buildLocalPayload());
+      void syncAllRecordsToLeaderboard(user.uid, check.value, recordsRef.current);
+      setSyncState('saved');
+      return true;
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      setSyncState('error');
+      setSyncError(
+        msg.includes('Quota exceeded')
+          ? 'Cloud daily limit reached — saved on this device.'
+          : 'Could not save username to the cloud.'
+      );
+      return false;
+    }
+  };
 
   const showRadioPopup = (popup: ActiveRadioPopup, durationMs = 5200) => {
     window.clearTimeout(radioClearTimerRef.current);
@@ -237,7 +467,32 @@ export default function App() {
             setPhotoSettings(engine.getPhotoSettings());
           }
         },
-        onRecordsChange: (nextRecords) => setRecords({ ...nextRecords }),
+        onRecordsChange: (nextRecords) => {
+          const prev = recordsRef.current;
+          const copy = { ...nextRecords };
+          recordsRef.current = copy;
+          setRecords(copy);
+          scheduleCloudSync();
+          const user = authUserRef.current;
+          if (user && accountLoadedRef.current) {
+            for (const [cid, rec] of Object.entries(copy)) {
+              if (!rec) continue;
+              const prevRec = prev[cid as keyof typeof prev];
+              if (!prevRec || rec.bestLapMs < prevRec.bestLapMs) {
+                void submitLeaderboardLap({
+                  uid: user.uid,
+                  circuitId: cid as keyof typeof copy,
+                  username: storyStateRef.current.playerUsername,
+                  bestLapMs: rec.bestLapMs,
+                  teamId: rec.teamId,
+                  weather: rec.weather,
+                }).catch(() => {
+                  // Offline/quota fallback: local & user-doc sync already preserved
+                });
+              }
+            }
+          }
+        },
         onRaceFinished: (standings) => {
           const storyEpNum = activeStoryEpRef.current;
           if (storyEpNum !== null) {
@@ -248,6 +503,7 @@ export default function App() {
             storyStateRef.current = updatedStory;
             setStoryState(updatedStory);
             saveStoryState(updatedStory);
+            scheduleCloudSync();
             setActiveChoicePrompt(null);
             setFinishChampSummary(null);
             const epRec = updatedStory.episodes[storyEpNum];
@@ -278,6 +534,7 @@ export default function App() {
           championshipRef.current = updated;
           setChampionship(updated);
           saveChampionship(updated);
+          scheduleCloudSync();
 
           const finishedRound = updated.rounds[roundIdx];
           const pointsByTeamCode: Record<string, { points: number; fastestLap: boolean }> = {};
@@ -392,6 +649,7 @@ export default function App() {
     setCustomLiveries(next);
     saveCustomLiveries(next);
     engineRef.current?.setCustomLiveries(next);
+    scheduleCloudSync();
   };
 
   const handleResetLivery = (teamId: string) => {
@@ -403,6 +661,7 @@ export default function App() {
     setCustomLiveries(next);
     saveCustomLiveries(next);
     engineRef.current?.setCustomLiveries(next);
+    scheduleCloudSync();
   };
 
   const runGarageLaunchCutscene = (
@@ -524,6 +783,7 @@ export default function App() {
     championshipRef.current = fresh;
     setChampionship(fresh);
     saveChampionship(fresh);
+    scheduleCloudSync();
     setStandingsOpen(true);
   };
 
@@ -540,6 +800,7 @@ export default function App() {
     setFinishChampSummary(null);
     setStandingsOpen(false);
     saveChampionship(null);
+    scheduleCloudSync();
   };
 
   const handleStoryUsernameChange = (raw: string) => {
@@ -553,6 +814,7 @@ export default function App() {
       ...next,
       playerUsername: normalizePlayerUsername(next.playerUsername),
     });
+    scheduleCloudSync();
   };
 
   const handleSelectStoryEpisode = (episodeNumber: number) => {
@@ -563,6 +825,7 @@ export default function App() {
     storyStateRef.current = next;
     setStoryState(next);
     saveStoryState(next);
+    scheduleCloudSync();
   };
 
   const handleSelectStoryChoice = (choiceKey: StoryChoiceKey) => {
@@ -572,6 +835,7 @@ export default function App() {
     storyStateRef.current = nextState;
     setStoryState(nextState);
     saveStoryState(nextState);
+    scheduleCloudSync();
     setActiveChoicePrompt(null);
     showRadioPopup(
       {
@@ -589,6 +853,7 @@ export default function App() {
     storyStateRef.current = fresh;
     setStoryState(fresh);
     saveStoryState(fresh);
+    scheduleCloudSync();
     setFinishStorySummary(null);
     resetStoryRuntimeOverlays();
   };
@@ -766,6 +1031,36 @@ export default function App() {
     transitionTimersRef.current.push(swapTimer);
   };
 
+  const handleReturnToGarage = () => {
+    if (transitionBusyRef.current) return;
+    transitionBusyRef.current = true;
+    clearTransitionTimers();
+
+    setTransitionPhase('to-garage-out');
+    resetStoryRuntimeOverlays();
+    engineRef.current?.beginTitleCameraExit('garage');
+
+    const swapTimer = window.setTimeout(() => {
+      setTitleView('garage');
+      titleViewRef.current = 'garage';
+      engineRef.current?.returnToTitle('garage');
+
+      const revealRaf = window.requestAnimationFrame(() => {
+        const cushionTimer = window.setTimeout(() => {
+          setTransitionPhase('to-garage-in');
+          const doneTimer = window.setTimeout(() => {
+            setTransitionPhase('idle');
+            transitionBusyRef.current = false;
+          }, 680);
+          transitionTimersRef.current.push(doneTimer);
+        }, 45);
+        transitionTimersRef.current.push(cushionTimer);
+      });
+      transitionTimersRef.current.push(revealRaf);
+    }, 380);
+    transitionTimersRef.current.push(swapTimer);
+  };
+
   const handleOpenPhotoMode = () => {
     const initial = engineRef.current?.enterPhotoMode();
     if (initial) {
@@ -840,6 +1135,13 @@ export default function App() {
           onGarageCameraPreset={handleGarageCameraPreset}
           onToggleGarageAutoSpin={handleToggleGarageAutoSpin}
           garageLaunching={garageLaunching}
+          accountSignedIn={Boolean(authUser)}
+          accountUid={authUser?.uid ?? null}
+          accountUsername={normalizePlayerUsername(storyState.playerUsername)}
+          onOpenAccount={() => {
+            setAuthError(null);
+            setAccountOpen(true);
+          }}
         />
       )}
 
@@ -871,6 +1173,7 @@ export default function App() {
           onToggleMute={() => engineRef.current?.toggleMute()}
           onToggleMusic={handleToggleMusic}
           onCycleCamera={() => engineRef.current?.cycleCamera()}
+          onToggleGhost={() => engineRef.current?.toggleGhost()}
           onSkipIntro={() => engineRef.current?.skipPreRaceIntro()}
           onToggleAssists={() => engineRef.current?.toggleAssists()}
           onOpenPhotoMode={handleOpenPhotoMode}
@@ -929,7 +1232,7 @@ export default function App() {
             engineRef.current?.startRace();
           }}
           onNextCircuit={handleNextCircuit}
-          onTitle={handleReturnToTitle}
+          onTitle={handleReturnToGarage}
         />
       )}
 
@@ -952,6 +1255,34 @@ export default function App() {
           onSelectEpisode={handleSelectStoryEpisode}
           onLaunchEpisode={launchStoryEpisode}
           onResetStory={handleResetStory}
+        />
+      )}
+
+      {accountOpen && (
+        <AccountModal
+          signedIn={Boolean(authUser)}
+          authBusy={authBusy}
+          authError={authError}
+          username={normalizePlayerUsername(storyState.playerUsername)}
+          emailHint={authUser?.email ?? null}
+          syncState={syncState}
+          syncError={syncError}
+          bestLapCount={Object.keys(records).length}
+          totalCircuits={CIRCUITS.length}
+          storyCompletedCount={getCompletedEpisodesCount(storyState)}
+          totalStoryEpisodes={STORY_EPISODES.length}
+          seasonSummary={
+            championship
+              ? isSeasonComplete(championship)
+                ? 'Done'
+                : `R${Math.min(championship.rounds.length, getCurrentRoundIndex(championship) + 1)}/${championship.rounds.length}`
+              : 'None'
+          }
+          onClose={() => setAccountOpen(false)}
+          onSignIn={() => void handleSignIn()}
+          onSignOut={() => void handleSignOut()}
+          onSaveUsername={handleSaveAccountUsername}
+          onRetrySync={() => void flushCloudSync()}
         />
       )}
 

@@ -17,10 +17,13 @@ import {
   Swords,
   Timer,
   Trophy,
+  User,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import { TeamLogo } from './TeamLogo';
+import { LeaderboardPanel } from './LeaderboardPanel';
+import { resolveEffectiveTimeOfDay, TIME_OF_DAY_OPTIONS } from '../game/timeOfDay';
 import {
   ChampionshipSeason,
   computeConstructorStandings,
@@ -91,6 +94,10 @@ interface MainMenuProps {
   onGarageCameraPreset?: (preset: 'hero' | 'front' | 'side' | 'rear' | 'top') => void;
   onToggleGarageAutoSpin?: (enabled: boolean) => void;
   garageLaunching?: boolean;
+  accountSignedIn?: boolean;
+  accountUid?: string | null;
+  accountUsername?: string;
+  onOpenAccount?: () => void;
 }
 
 function buildCircuitSvgPath(circuit: CircuitDef): string {
@@ -156,13 +163,33 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   onGarageCameraPreset,
   onToggleGarageAutoSpin,
   garageLaunching = false,
+  accountSignedIn = false,
+  accountUid = null,
+  accountUsername = '',
+  onOpenAccount,
 }) => {
   const [tab, setTab] = useState<GarageTab>('livery');
+  const [recordsView, setRecordsView] = useState<'personal' | 'global'>('global');
   const [paintOpen, setPaintOpen] = useState(false);
   const [paintChannel, setPaintChannel] = useState<LiveryChannel>('primary');
   const [steerMode, setSteerMode] = useState<SteerMode>(() => (typeof window !== 'undefined' ? readSteerMode() : 'pads'));
   const [garagePreset, setGaragePreset] = useState<'hero' | 'front' | 'side' | 'rear' | 'top'>('hero');
   const [autoSpin, setAutoSpin] = useState(false);
+  const [isSideDock, setIsSideDock] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth > window.innerHeight && window.innerHeight <= 520 : false
+  );
+
+  useEffect(() => {
+    const update = () => {
+      setIsSideDock(window.innerWidth > window.innerHeight && window.innerHeight <= 520);
+    };
+    window.addEventListener('resize', update);
+    window.addEventListener('orientationchange', update);
+    return () => {
+      window.removeEventListener('resize', update);
+      window.removeEventListener('orientationchange', update);
+    };
+  }, []);
 
   useEffect(() => {
     onStoryTabChange?.(titleView === 'garage' && tab === 'story');
@@ -303,6 +330,30 @@ export const MainMenu: React.FC<MainMenuProps> = ({
             paddingRight: 'max(1rem, env(safe-area-inset-right))',
           }}
         >
+          {onOpenAccount && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onOpenAccount();
+              }}
+              aria-label={accountSignedIn ? `Account: ${accountUsername}` : 'Sign in'}
+              className="pointer-events-auto h-8 px-2.5 rounded border border-amber-200/25 flex items-center gap-1.5 text-[11px] font-semibold text-amber-50 hover:border-amber-200/60 cursor-pointer max-w-[140px]"
+              style={{ backgroundColor: 'rgba(30, 13, 8, 0.62)' }}
+            >
+              {accountSignedIn ? (
+                <>
+                  <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
+                  <span className="truncate">{accountUsername}</span>
+                </>
+              ) : (
+                <>
+                  <User className="w-3.5 h-3.5 text-amber-200 shrink-0" />
+                  <span>Sign In</span>
+                </>
+              )}
+            </button>
+          )}
           <button
             type="button"
             onClick={(e) => {
@@ -417,7 +468,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
         className={`relative z-10 flex items-center justify-between gap-2 px-3 sm:px-5 w-full transition-opacity duration-300 ${garageLaunching ? 'opacity-0 pointer-events-none' : 'opacity-100'} ${topBarAnim}`}
         style={{
           paddingTop: 'max(0.65rem, env(safe-area-inset-top))',
-          paddingRight: 'max(0.75rem, env(safe-area-inset-right))',
+          paddingRight: isSideDock ? 'calc(min(332px, 44vw) + 0.75rem)' : 'max(0.75rem, env(safe-area-inset-right))',
           paddingLeft: 'max(0.75rem, env(safe-area-inset-left))',
         }}
       >
@@ -472,6 +523,30 @@ export const MainMenu: React.FC<MainMenuProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5 pointer-events-auto shrink-0">
+          {onOpenAccount && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onOpenAccount();
+              }}
+              aria-label={accountSignedIn ? `Account: ${accountUsername}` : 'Sign in'}
+              className="h-8 px-2.5 rounded border border-white/20 flex items-center gap-1.5 text-[11px] font-semibold text-slate-100 hover:border-white/45 cursor-pointer max-w-[140px]"
+              style={{ backgroundColor: 'rgba(12, 16, 23, 0.85)' }}
+            >
+              {accountSignedIn ? (
+                <>
+                  <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
+                  <span className="truncate">{accountUsername}</span>
+                </>
+              ) : (
+                <>
+                  <User className="w-3.5 h-3.5 text-slate-300 shrink-0" />
+                  <span className="hidden sm:inline">Sign In</span>
+                </>
+              )}
+            </button>
+          )}
           <button
             type="button"
             onClick={(e) => {
@@ -500,10 +575,15 @@ export const MainMenu: React.FC<MainMenuProps> = ({
         </div>
       </div>
 
-      {/* BOTTOM GROUP: Camera Orbit Bar anchored flush above the Studio Options Dock */}
-      <div className={`relative z-10 w-full flex flex-col transition-opacity duration-300 ${garageLaunching ? 'opacity-0 pointer-events-none' : 'opacity-100'}`}>
+      {/* Camera Orbit Bar + Studio Options Dock (right-side drawer in landscape; bottom dock otherwise) */}
+      <div
+        className={`relative z-10 w-full flex flex-col transition-opacity duration-300 ${
+          garageLaunching ? 'opacity-0 pointer-events-none' : 'opacity-100'
+        }`}
+      >
         <div
-          className={`w-full flex items-center justify-between gap-2 px-3 sm:px-5 pb-2 pointer-events-none ${dockAnim}`}
+          className={`flex items-center justify-between gap-2 px-3 sm:px-5 pb-2 pointer-events-none ${dockAnim}`}
+          style={isSideDock ? { paddingRight: 'calc(min(332px, 44vw) + 0.75rem)' } : undefined}
         >
           <div
             className="hidden sm:flex [@media(max-height:520px)]:hidden items-center gap-1.5 px-2.5 py-1 rounded border border-white/12 text-[10px] font-display font-semibold uppercase tracking-[0.14em] text-slate-300/90"
@@ -514,7 +594,9 @@ export const MainMenu: React.FC<MainMenuProps> = ({
           </div>
 
           <div
-            className="pointer-events-auto flex items-center gap-1 p-1 rounded border border-white/15 ml-auto shadow-[0_8px_24px_rgba(0,0,0,0.45)]"
+            className={`pointer-events-auto flex items-center gap-1 p-1 rounded border border-white/15 shadow-[0_8px_24px_rgba(0,0,0,0.45)] ${
+              isSideDock ? 'mr-auto' : 'ml-auto'
+            }`}
             style={{ backgroundColor: 'rgba(10, 14, 21, 0.80)' }}
           >
             {(['hero', 'front', 'side', 'rear', 'top'] as const).map((preset) => {
@@ -554,20 +636,33 @@ export const MainMenu: React.FC<MainMenuProps> = ({
           </div>
         </div>
 
-        {/* BOTTOM STUDIO OPTIONS DOCK — Leaves the 3D warehouse & turntable car completely open above */}
+        {/* STUDIO OPTIONS DOCK — Right-side drawer on landscape phones, bottom dock on desktop/portrait */}
         <div
-          className={`relative z-10 w-full pointer-events-auto border-t-2 px-3 sm:px-5 pt-2.5 [@media(max-height:520px)]:pt-2 pb-2.5 [@media(max-height:520px)]:pb-2 shadow-[0_-18px_48px_rgba(0,0,0,0.72)] transition-[border-color] duration-300 ${dockAnim}`}
+          className={`pointer-events-auto transition-[border-color] duration-300 ${dockAnim} ${
+            isSideDock
+              ? 'fixed top-0 right-0 bottom-0 z-20 w-[332px] max-w-[44vw] border-l-2 px-3 py-2.5 overflow-y-auto shadow-[-18px_0_48px_rgba(0,0,0,0.72)]'
+              : 'relative z-10 w-full border-t-2 px-3 sm:px-5 pt-2.5 pb-2.5 shadow-[0_-18px_48px_rgba(0,0,0,0.72)]'
+          }`}
           style={{
             background:
               'linear-gradient(180deg, rgba(16, 21, 31, 0.96) 0%, rgba(9, 12, 18, 0.97) 100%)',
-            borderTopColor: activeTeam.primary,
-            paddingBottom: 'max(0.65rem, env(safe-area-inset-bottom))',
+            ...(isSideDock
+              ? {
+                  borderLeftColor: activeTeam.primary,
+                  paddingTop: 'max(0.65rem, env(safe-area-inset-top))',
+                  paddingRight: 'max(0.75rem, env(safe-area-inset-right))',
+                  paddingBottom: 'max(0.65rem, env(safe-area-inset-bottom))',
+                }
+              : {
+                  borderTopColor: activeTeam.primary,
+                  paddingBottom: 'max(0.65rem, env(safe-area-inset-bottom))',
+                }),
           }}
         >
-        <div className="max-w-[1160px] mx-auto flex flex-col gap-2.5 [@media(max-height:520px)]:gap-1.5">
-          {/* Tab Bar + Primary Race Launch Buttons (never overlaps on phone landscape!) */}
-          <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 border-b border-white/10 pb-2 [@media(max-height:520px)]:pb-1.5 min-w-0">
-            <div className="flex items-center justify-between sm:justify-start gap-0.5 sm:gap-1 w-full sm:w-auto sm:flex-1 min-w-0 overflow-x-auto no-scrollbar p-0.5 rounded-md bg-white/[0.03] border border-white/[0.06]">
+        <div className={`${isSideDock ? 'flex flex-col gap-2.5' : 'max-w-[1160px] mx-auto flex flex-col gap-2.5'}`}>
+          {/* Tab Bar + Primary Race Launch Buttons */}
+          <div className={`flex ${isSideDock ? 'flex-col-reverse gap-2' : 'flex-wrap sm:flex-nowrap items-center justify-between gap-2'} border-b border-white/10 pb-2 min-w-0`}>
+            <div className={`flex items-center ${isSideDock ? 'flex-wrap gap-1' : 'justify-between sm:justify-start gap-0.5 sm:gap-1 w-full sm:w-auto sm:flex-1 overflow-x-auto no-scrollbar'} min-w-0 p-0.5 rounded-md bg-white/[0.03] border border-white/[0.06]`}>
               {tabs.map(({ id, label, icon: Icon }) => {
                 const active = tab === id;
                 return (
@@ -612,11 +707,11 @@ export const MainMenu: React.FC<MainMenuProps> = ({
             </div>
           </div>
 
-          {/* ACTIVE TAB CONTENT (compact horizontal strips so car stays huge above!) */}
-          <div key={tab} className="min-h-[62px] [@media(max-height:520px)]:min-h-[48px] flex flex-col justify-center anim-tab-fade">
+          {/* ACTIVE TAB CONTENT */}
+          <div key={tab} className="min-h-[62px] flex flex-col justify-center anim-tab-fade">
             {tab === 'livery' && !paintOpen && (
-              <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3">
-                <div className="grid grid-cols-6 sm:grid-cols-12 gap-1.5 flex-1">
+              <div className={`flex flex-col ${isSideDock ? 'gap-2.5' : 'sm:flex-row sm:items-center gap-2 sm:gap-3'}`}>
+                <div className={`grid ${isSideDock ? 'grid-cols-6' : 'grid-cols-6 sm:grid-cols-12'} gap-1.5 flex-1`}>
                   {TEAMS.map((baseT) => {
                     const t = resolveTeamLivery(baseT, customLiveries[baseT.id]);
                     const selected = t.id === config.teamId;
@@ -664,12 +759,14 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                   })}
                 </div>
 
-                <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
+                <div className={`flex ${isSideDock ? 'flex-col items-stretch gap-2' : 'items-center justify-between sm:justify-end gap-2 shrink-0'}`}>
                   <button
                     type="button"
                     data-open-paint="true"
                     onClick={() => setPaintOpen(true)}
-                    className="h-9 [@media(max-height:520px)]:h-7 px-2.5 rounded border border-white/25 bg-white/[0.08] hover:bg-white/[0.16] hover:border-white/50 text-white text-xs font-display font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer shrink-0"
+                    className={`h-9 [@media(max-height:520px)]:h-8 px-2.5 rounded border border-white/25 bg-white/[0.08] hover:bg-white/[0.16] hover:border-white/50 text-white text-xs font-display font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer ${
+                      isSideDock ? 'w-full' : 'shrink-0'
+                    }`}
                   >
                     <span className="flex h-3.5 w-5 rounded-[2px] overflow-hidden border border-white/40 shrink-0">
                       <span className="flex-1 h-full" style={{ backgroundColor: activeTeam.primary }} />
@@ -677,13 +774,15 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                       <span className="flex-1 h-full" style={{ backgroundColor: activeTeam.accent }} />
                     </span>
                     <Paintbrush className="w-3.5 h-3.5 text-amber-300" />
-                    Paint
+                    Paint Livery
                   </button>
 
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <span className="hidden md:inline text-[10px] font-semibold uppercase tracking-widest text-slate-400">
-                      Tires
-                    </span>
+                  <div className={`flex items-center gap-1.5 ${isSideDock ? 'grid grid-cols-3 w-full' : 'shrink-0'}`}>
+                    {!isSideDock && (
+                      <span className="hidden md:inline text-[10px] font-semibold uppercase tracking-widest text-slate-400">
+                        Tires
+                      </span>
+                    )}
                     {(['soft', 'medium', 'hard'] as TireCompound[]).map((c) => {
                       const meta = COMPOUND_META[c];
                       return (
@@ -691,13 +790,13 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                           key={c}
                           type="button"
                           onClick={() => onChange({ compound: c })}
-                          className={`h-9 [@media(max-height:520px)]:h-7 px-2 sm:px-2.5 rounded border text-xs font-semibold flex items-center gap-1 cursor-pointer ${
+                          className={`h-9 [@media(max-height:520px)]:h-7 px-2 sm:px-2.5 rounded border text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer ${
                             config.compound === c
                               ? 'bg-white text-slate-950 border-white'
                               : 'bg-white/[0.04] text-slate-200 border-white/15 hover:border-white/35'
                           }`}
                         >
-                          <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: meta.color }} />
+                          <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: meta.color }} />
                           <span className="hidden sm:inline">{meta.label}</span>
                           <span className="sm:hidden">{meta.short}</span>
                         </button>
@@ -1112,19 +1211,19 @@ export const MainMenu: React.FC<MainMenuProps> = ({
             )}
 
             {tab === 'setup' && (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-4">
+              <div className={`grid ${isSideDock ? 'grid-cols-1 gap-2' : 'grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-4'}`}>
                 <div className="flex items-center justify-between sm:justify-start gap-2">
                   <span className="text-[10px] font-semibold uppercase tracking-widest text-slate-400 w-16">
                     Weather
                   </span>
-                  <div className="grid grid-cols-3 gap-1 flex-1">
+                  <div className="grid grid-cols-4 gap-1 flex-1">
                     {(['dry', 'overcast', 'wet'] as WeatherMode[]).map((w) => (
                       <button
                         key={w}
                         type="button"
-                        onClick={() => onChange({ weather: w })}
-                        className={`py-1.5 text-xs font-semibold rounded border cursor-pointer ${
-                          config.weather === w
+                        onClick={() => onChange({ weather: w, dynamicWeather: false })}
+                        className={`py-1.5 text-[11px] font-semibold rounded border cursor-pointer ${
+                          !config.dynamicWeather && config.weather === w
                             ? 'bg-white text-slate-950 border-white'
                             : 'bg-white/[0.04] text-slate-200 border-white/15 hover:border-white/35'
                         }`}
@@ -1132,6 +1231,17 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                         {w === 'dry' ? 'Dry' : w === 'overcast' ? 'Cloud' : 'Wet'}
                       </button>
                     ))}
+                    <button
+                      type="button"
+                      onClick={() => onChange({ dynamicWeather: true })}
+                      className={`py-1.5 text-[11px] font-semibold rounded border cursor-pointer ${
+                        config.dynamicWeather
+                          ? 'bg-cyan-400 text-slate-950 border-cyan-300'
+                          : 'bg-white/[0.04] text-cyan-200 border-cyan-400/25 hover:border-cyan-300/60'
+                      }`}
+                    >
+                      Dyn
+                    </button>
                   </div>
                 </div>
 
@@ -1178,51 +1288,157 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                     ))}
                   </div>
                 </div>
+
+                <div className={`flex items-center justify-between sm:justify-start gap-2 ${isSideDock ? 'flex-wrap' : 'sm:col-span-3'}`}>
+                  <span className="text-[10px] font-semibold uppercase tracking-widest text-slate-400 w-16">
+                    Day Mode
+                  </span>
+                  <div className={`grid grid-cols-5 gap-1 ${isSideDock ? 'w-full' : 'flex-1 max-w-md'}`}>
+                    {TIME_OF_DAY_OPTIONS.map((opt) => {
+                      const activeCircuit = CIRCUITS.find((c) => c.id === config.circuitId);
+                      const effTod = resolveEffectiveTimeOfDay(
+                        config.timeOfDay,
+                        activeCircuit?.biome.isNight,
+                        config.story?.atmosphere
+                      );
+                      const active = effTod === opt.id;
+                      const activeCls =
+                        opt.id === 'sunrise' || opt.id === 'sunset'
+                          ? 'bg-amber-400 text-slate-950 border-amber-300'
+                          : opt.id === 'night'
+                            ? 'bg-indigo-500 text-white border-indigo-400'
+                            : 'bg-white text-slate-950 border-white';
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => onChange({ timeOfDay: opt.id })}
+                          className={`py-1 text-[11px] font-semibold rounded border cursor-pointer ${
+                            active
+                              ? activeCls
+                              : 'bg-white/[0.04] text-slate-200 border-white/15 hover:border-white/35'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="hidden sm:flex items-center gap-2 ml-auto">
+                    <span className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">
+                      Ghost
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onChange({ ghostEnabled: config.ghostEnabled === false ? true : false })}
+                      className={`px-3 py-1 text-[11px] font-semibold rounded border cursor-pointer ${
+                        config.ghostEnabled !== false
+                          ? 'bg-cyan-500/20 text-cyan-200 border-cyan-400/60'
+                          : 'bg-white/[0.04] text-slate-400 border-white/15 hover:border-white/35'
+                      }`}
+                    >
+                      {config.ghostEnabled !== false ? 'Ghost ON (G)' : 'Ghost OFF'}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex sm:hidden items-center justify-between gap-2">
+                  <span className="text-[10px] font-semibold uppercase tracking-widest text-slate-400 w-16">
+                    Ghost
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onChange({ ghostEnabled: config.ghostEnabled === false ? true : false })}
+                    className={`px-3 py-1 text-[11px] font-semibold rounded border cursor-pointer flex-1 ${
+                      config.ghostEnabled !== false
+                        ? 'bg-cyan-500/20 text-cyan-200 border-cyan-400/60'
+                        : 'bg-white/[0.04] text-slate-400 border-white/15 hover:border-white/35'
+                    }`}
+                  >
+                    {config.ghostEnabled !== false ? 'Ghost Car ON (G)' : 'Ghost Car OFF'}
+                  </button>
+                </div>
               </div>
             )}
 
             {tab === 'records' && (
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                {CIRCUITS.map((c) => {
-                  const rec = records[c.id];
-                  const recTeam = rec ? TEAMS.find((t) => t.id === rec.teamId) : null;
-                  return (
-                    <div
-                      key={c.id}
-                      className="rounded border border-white/12 bg-white/[0.03] px-2.5 py-1.5 flex items-center justify-between gap-2"
-                    >
-                      <div className="min-w-0">
-                        <div className="font-display font-bold text-xs text-white truncate">{c.shortName}</div>
+              <div className="flex flex-col gap-2.5">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setRecordsView('global')}
+                    className={`px-3 py-1 rounded text-[11px] font-semibold border cursor-pointer ${
+                      recordsView === 'global'
+                        ? 'bg-cyan-500/20 text-cyan-200 border-cyan-400/60'
+                        : 'bg-white/[0.04] text-slate-300 border-white/15 hover:border-white/35'
+                    }`}
+                  >
+                    Global Top 25
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRecordsView('personal')}
+                    className={`px-3 py-1 rounded text-[11px] font-semibold border cursor-pointer ${
+                      recordsView === 'personal'
+                        ? 'bg-white text-slate-950 border-white'
+                        : 'bg-white/[0.04] text-slate-300 border-white/15 hover:border-white/35'
+                    }`}
+                  >
+                    My Best Laps
+                  </button>
+                </div>
+
+                {recordsView === 'global' ? (
+                  <LeaderboardPanel
+                    initialCircuitId={config.circuitId}
+                    currentUid={accountUid}
+                    onSelectCircuit={(cid) => onChange({ circuitId: cid })}
+                    compact
+                  />
+                ) : (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                    {CIRCUITS.map((c) => {
+                      const rec = records[c.id];
+                      const recTeam = rec ? TEAMS.find((t) => t.id === rec.teamId) : null;
+                      return (
                         <div
-                          className={`font-mono-num text-[11px] font-semibold ${
-                            rec ? 'text-emerald-300' : 'text-slate-500'
-                          }`}
+                          key={c.id}
+                          className="rounded border border-white/12 bg-white/[0.03] px-2.5 py-1.5 flex items-center justify-between gap-2"
                         >
-                          {rec ? formatLapTime(rec.bestLapMs) : 'No record'}
-                        </div>
-                        {rec && recTeam && (
-                          <div className="text-[9px] text-slate-400 truncate">
-                            {recTeam.code} · {rec.weather}
+                          <div className="min-w-0">
+                            <div className="font-display font-bold text-xs text-white truncate">{c.shortName}</div>
+                            <div
+                              className={`font-mono-num text-[11px] font-semibold ${
+                                rec ? 'text-emerald-300' : 'text-slate-500'
+                              }`}
+                            >
+                              {rec ? formatLapTime(rec.bestLapMs) : 'No record'}
+                            </div>
+                            {rec && recTeam && (
+                              <div className="text-[9px] text-slate-400 truncate">
+                                {recTeam.code} · {rec.weather}
+                              </div>
+                            )}
                           </div>
-                        )}
-                      </div>
-                      <button
-                        type="button"
-                        disabled={transitionPhase !== 'idle'}
-                        onClick={() => {
-                          onStartMode('timetrial', {
-                            circuitId: c.id as CircuitId,
-                            laps: c.defaultLaps,
-                            mode: 'timetrial',
-                          });
-                        }}
-                        className="px-2 py-1 rounded border border-white/20 bg-white/[0.06] hover:bg-[#e10600] hover:border-[#e10600] text-[9.5px] font-display font-bold uppercase text-white cursor-pointer disabled:cursor-default shrink-0"
-                      >
-                        Run
-                      </button>
-                    </div>
-                  );
-                })}
+                          <button
+                            type="button"
+                            disabled={transitionPhase !== 'idle'}
+                            onClick={() => {
+                              onStartMode('timetrial', {
+                                circuitId: c.id as CircuitId,
+                                laps: c.defaultLaps,
+                                mode: 'timetrial',
+                              });
+                            }}
+                            className="px-2 py-1 rounded border border-white/20 bg-white/[0.06] hover:bg-[#e10600] hover:border-[#e10600] text-[9.5px] font-display font-bold uppercase text-white cursor-pointer disabled:cursor-default shrink-0"
+                          >
+                            Run
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
 
@@ -1237,6 +1453,9 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                   </span>
                   <span>
                     <strong className="text-amber-300 font-mono-num">Shift</strong> ERS
+                  </span>
+                  <span>
+                    <strong className="text-cyan-300 font-mono-num">G</strong> Ghost
                   </span>
                   <span>
                     <strong className="text-amber-300 font-mono-num">B</strong> Pit Strategy

@@ -1,5 +1,6 @@
 import { computeSlopeAngles, projectOntoTrack, sampleSurfaceAt, TrackData, wrapAngle, getSectorForT } from './trackMath';
 import { computeAeroEffects } from './pitStrategy';
+import { computeDynamicGripMultiplier } from './dynamicWeather';
 import { AssistMode, COMPOUND_META, DifficultyMode, TireCompound, WeatherMode } from './types';
 
 export interface CarInput {
@@ -239,6 +240,8 @@ export function stepCarPhysics(
     totalLaps: number;
     racing: boolean; // false during countdown lights
     slipstreamFactor?: number;
+    wetness?: number;
+    cloudCover?: number;
   }
 ): PhysicsEvent[] {
   const events: PhysicsEvent[] = [];
@@ -252,7 +255,10 @@ export function stepCarPhysics(
   }
 
   const compoundMeta = COMPOUND_META[car.compound];
-  const weatherGrip = getWeatherGripMultiplier(opts.weather);
+  const weatherGrip =
+    typeof opts.wetness === 'number'
+      ? computeDynamicGripMultiplier(opts.wetness, opts.cloudCover ?? 0)
+      : getWeatherGripMultiplier(opts.weather);
   const halfTrack = track.circuit.trackWidth * 0.5;
   const maxRunoff = halfTrack + track.circuit.runoffWidth;
 

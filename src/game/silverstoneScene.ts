@@ -30,11 +30,10 @@ function buildSilverstoneWingCanopy(opts: SilverstoneEnvOptions): void {
   wing.rotation.y = pitPlacement.rotationY;
 
   const whiteWingMat = trackD(
-    new THREE.MeshPhysicalMaterial({
+    new THREE.MeshStandardMaterial({
       color: isNight ? 0xcbd5e1 : 0xf4f7fb,
-      roughness: 0.24,
-      metalness: 0.28,
-      clearcoat: 0.75,
+      roughness: 0.28,
+      metalness: 0.32,
       side: THREE.DoubleSide,
     })
   );
@@ -303,11 +302,10 @@ export function buildSilverstoneEnvironment(opts: SilverstoneEnvOptions): void {
 
   // Calm reflective Infield Lake (west of Wellington Straight, matching British GP 2026 map)
   const lakeMat = trackD(
-    new THREE.MeshPhysicalMaterial({
+    new THREE.MeshStandardMaterial({
       color: isNight ? 0x0c2d48 : 0x1e6b91,
-      roughness: 0.14,
-      metalness: 0.25,
-      clearcoat: 0.9,
+      roughness: 0.16,
+      metalness: 0.42,
     })
   );
   const lakeShoreMat = trackD(new THREE.MeshStandardMaterial({ color: 0xbda98a, roughness: 0.94 }));
@@ -331,13 +329,12 @@ export function buildSilverstoneEnvironment(opts: SilverstoneEnvOptions): void {
   // 4. HILTON GARDEN INN HOTEL, LAKESIDE PAVILION & OLD NATIONAL PADDOCK
   // =====================================================================
   const glassMat = trackD(
-    new THREE.MeshPhysicalMaterial({
+    new THREE.MeshStandardMaterial({
       color: isNight ? 0x38bdf8 : 0x1f3f5e,
       emissive: isNight ? new THREE.Color(0xfef08a) : new THREE.Color(0x000000),
       emissiveIntensity: isNight ? 0.38 : 0,
-      roughness: 0.14,
+      roughness: 0.16,
       metalness: 0.72,
-      clearcoat: 0.85,
     })
   );
   const concreteLightMat = trackD(new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.74 }));

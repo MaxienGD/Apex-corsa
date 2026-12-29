@@ -30,6 +30,7 @@ interface RaceHudProps {
   onTogglePitMenu: () => void;
   onChangePitStrategy: (partial: { compound?: TireCompound; frontWing?: number; rearWing?: number }) => void;
   onToggleBoxQueued: () => void;
+  onToggleGhost?: () => void;
   onTouchInput: (input: { throttle?: number; brake?: number; steer?: number; drs?: boolean; ers?: boolean }) => void;
 }
 
@@ -136,6 +137,7 @@ export const RaceHud: React.FC<RaceHudProps> = ({
   onTogglePitMenu,
   onChangePitStrategy,
   onToggleBoxQueued,
+  onToggleGhost,
   onTouchInput,
 }) => {
   const { isShortLandscape, isPortraitNarrow, showTouchControls } = useViewportProfile();
@@ -575,6 +577,32 @@ export const RaceHud: React.FC<RaceHudProps> = ({
           Slipstream
         </div>
       )}
+      {hud.countdownStage === -2 && (
+        <div className="flex items-center gap-1.5 flex-wrap justify-center">
+          {hud.dynamicWeather && hud.weatherLabel && (
+            <div className="f1-tower-main rounded px-2 py-0.5 border border-sky-400/35 text-[10px] font-display font-semibold tracking-wider uppercase text-sky-200 flex items-center gap-1.5">
+              <span>{hud.weatherLabel}</span>
+              {hud.forecastLabel && hud.forecastLabel !== 'Steady' && (
+                <span className="text-amber-300">· {hud.forecastLabel}</span>
+              )}
+            </div>
+          )}
+          {hud.ghostLapMs != null && (
+            <button
+              type="button"
+              onClick={onToggleGhost}
+              className={`f1-tower-main rounded px-2 py-0.5 border text-[10px] font-mono-num font-bold tracking-wider uppercase cursor-pointer transition-colors ${
+                hud.ghostActive
+                  ? 'border-cyan-400/60 text-cyan-200 bg-cyan-950/60'
+                  : 'border-white/15 text-slate-400'
+              }`}
+              title="Toggle Ghost Car (G)"
+            >
+              Ghost {hud.ghostActive ? (hud.ghostDeltaMs != null ? formatDelta(hud.ghostDeltaMs) : 'ON') : 'OFF'}
+            </button>
+          )}
+        </div>
+      )}
       {hud.pitPhase === 'released' && hud.lastPitStopSec !== null && hud.lastPitCompound && (
         <div className="f1-tower-main anim-alert-in rounded px-3 py-1 border border-emerald-400/80 text-emerald-300 font-display italic font-bold text-xs tracking-wider uppercase flex items-center gap-2">
           <span>Pit Exit · {formatStopTime(hud.lastPitStopSec)}</span>
@@ -727,9 +755,26 @@ export const RaceHud: React.FC<RaceHudProps> = ({
     </div>
   ) : null;
 
+  const isGoldenHud =
+    !hud.isNight && (hud.timeOfDay === 'sunset' || hud.timeOfDay === 'sunrise' || hud.timeOfDay === 'evening');
+  const cinemaGradeOverlay = (
+    <div
+      className="fixed inset-0 pointer-events-none z-0"
+      aria-hidden="true"
+      style={{
+        background: hud.isNight
+          ? 'radial-gradient(ellipse at center, rgba(15,23,42,0) 56%, rgba(4,9,24,0.46) 100%), linear-gradient(180deg, rgba(14,165,233,0.06) 0%, rgba(14,165,233,0) 20%, rgba(2,6,23,0) 80%, rgba(2,6,23,0.28) 100%)'
+          : isGoldenHud
+            ? 'radial-gradient(ellipse at center, rgba(255,190,110,0) 54%, rgba(28,16,12,0.42) 100%), linear-gradient(180deg, rgba(255,168,76,0.08) 0%, rgba(255,168,76,0) 22%, rgba(20,12,8,0) 78%, rgba(20,12,8,0.24) 100%)'
+            : 'radial-gradient(ellipse at center, rgba(2,6,23,0) 58%, rgba(2,6,23,0.34) 100%), linear-gradient(180deg, rgba(2,6,23,0.08) 0%, rgba(2,6,23,0) 16%, rgba(2,6,23,0) 84%, rgba(2,6,23,0.18) 100%)',
+      }}
+    />
+  );
+
   if (isCounting32) {
     return (
       <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between hud-safe-pad">
+        {cinemaGradeOverlay}
         <VisorRainOverlay
           active={hud.weather === 'wet'}
           cameraMode={hud.cameraMode}
@@ -758,6 +803,7 @@ export const RaceHud: React.FC<RaceHudProps> = ({
 
   return (
     <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between hud-safe-pad">
+      {cinemaGradeOverlay}
       <VisorRainOverlay
         active={hud.weather === 'wet'}
         cameraMode={hud.cameraMode}
@@ -769,157 +815,159 @@ export const RaceHud: React.FC<RaceHudProps> = ({
       {centerCountdownOverlay}
       {/* TOP ZONE */}
       <div className="relative z-10 flex flex-col gap-2 w-full">
-        <div className="flex items-start justify-between gap-2 w-full">
-          {/* TOP-LEFT: Two-Tone F1 Broadcast Timing Tower ("LAP" + Dark Names | Slate Compound & Relative Interval) */}
-          <div
-            className={`relative anim-tower-in pointer-events-auto flex shrink-0 ${
-              isShortLandscape ? 'flex-row items-start gap-1.5' : 'flex-col items-start'
-            }`}
-          >
-            {hud.totalLaps > 0 ? (
-              <div className="flex flex-col items-start">
+        {(() => {
+          const renderTimingTower = () => (
+            <div
+              className={`relative anim-tower-in pointer-events-auto flex shrink-0 ${
+                isShortLandscape ? 'flex-row items-start justify-end gap-1.5' : 'flex-col items-start'
+              }`}
+            >
+              {hud.totalLaps > 0 ? (
+                <div className={`flex flex-col ${isShortLandscape ? 'items-end' : 'items-start'}`}>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      cycleTowerMode();
+                    }}
+                    title="Click to switch 5-car / full / hidden timing tower"
+                    className={`f1-tower-main cursor-pointer text-center border border-white/35 border-t-2 border-t-white/85 rounded-t-[3px] ${
+                      isShortLandscape
+                        ? 'w-[96px] py-[2px] px-1.5'
+                        : isPortraitNarrow
+                        ? 'w-[104px] py-[4px] px-2 rounded-b-[3px]'
+                        : 'w-[138px] sm:w-[154px] py-[5px] px-2.5'
+                    }`}
+                  >
+                    <div
+                      className={`font-display font-bold uppercase tracking-[0.14em] text-white leading-none ${
+                        isShortLandscape || isPortraitNarrow ? 'text-[10px]' : 'text-[12px]'
+                      }`}
+                    >
+                      LAP
+                    </div>
+                    <div
+                      key={`lap-${lapSeq}`}
+                      className={`font-mono-num font-bold text-slate-100 leading-tight mt-[1px] inline-block ${
+                        lapSeq > 0 ? 'anim-lap-pulse' : ''
+                      } ${
+                        isShortLandscape || isPortraitNarrow ? 'text-[11px]' : 'text-[13px]'
+                      }`}
+                    >
+                      {hud.lap} <span className="text-slate-400 font-normal">/</span> {hud.totalLaps}
+                    </div>
+                  </button>
+
+                  {visibleRows.length > 0 && (
+                    <div
+                      key={`tower-mode-${towerMode}`}
+                      className={`${
+                        isPortraitNarrow ? 'absolute top-full left-0 z-20' : ''
+                      } flex flex-col border-t border-white/15`}
+                    >
+                      {visibleRows.map((s, idx) => (
+                        <div
+                          key={s.id}
+                          className="flex items-stretch anim-tower-row-in"
+                          style={{ animationDelay: `${Math.min(idx * 36, 220)}ms` }}
+                        >
+                          <div
+                            className={`f1-tower-main flex items-center gap-1.5 relative border-x border-b border-white/10 transition-colors duration-200 ${
+                              isShortLandscape
+                                ? 'w-[102px] h-[18px] px-1.5'
+                                : isPortraitNarrow
+                                ? 'w-[132px] h-[22px] px-2'
+                                : 'w-[138px] sm:w-[154px] h-[23px] px-2'
+                            } ${s.isPlayer ? 'bg-white/[0.16] text-white' : 'text-slate-100'}`}
+                          >
+                            {s.isPlayer && (
+                              <span className="absolute left-0 top-0 bottom-0 w-[2.5px] bg-white anim-player-bar-pulse" />
+                            )}
+                            <span
+                              className={`font-mono-num text-right shrink-0 ${
+                                isShortLandscape ? 'w-3 text-[9px]' : 'w-3.5 text-[10.5px]'
+                              } ${s.isPlayer ? 'text-white font-bold' : 'text-slate-300'}`}
+                            >
+                              {s.position}
+                            </span>
+                            <span
+                              className={`w-[2.5px] rounded-[1px] shrink-0 ${isShortLandscape ? 'h-2.5' : 'h-3.5'}`}
+                              style={{ backgroundColor: s.color }}
+                            />
+                            <span
+                              className={`font-display font-bold tracking-wider uppercase truncate ${
+                                isShortLandscape ? 'text-[9px]' : 'text-[11px]'
+                              } ${s.isPlayer ? 'text-white' : 'text-slate-100'}`}
+                            >
+                              {s.surname}
+                            </span>
+                          </div>
+
+                          <div
+                            className={`f1-tower-ext flex items-center justify-between gap-1 border-r border-b border-white/15 ${
+                              isShortLandscape
+                                ? 'h-[18px] px-1 min-w-[58px]'
+                                : isPortraitNarrow
+                                ? 'h-[22px] px-1.5 min-w-[72px]'
+                                : 'h-[23px] px-2 min-w-[82px]'
+                            } ${s.isPlayer ? 'bg-white/[0.12]' : ''}`}
+                          >
+                            <CompoundBadge compound={s.compound} size="sm" />
+                            <span
+                              className={`font-mono-num font-semibold text-right tracking-tight ${
+                                isShortLandscape ? 'text-[8.5px]' : 'text-[10.5px]'
+                              } ${s.isPlayer ? 'text-white/90' : 'text-white'}`}
+                            >
+                              {s.relativeGapText}
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ) : (
                 <button
                   type="button"
                   onClick={(e) => {
                     e.currentTarget.blur();
                     cycleTowerMode();
                   }}
-                  title="Click to switch 5-car / full / hidden timing tower"
-                  className={`f1-tower-main cursor-pointer text-center border border-white/35 border-t-2 border-t-white/85 rounded-t-[3px] ${
-                    isShortLandscape
-                      ? 'w-[100px] py-[2px] px-1.5'
-                      : isPortraitNarrow
-                      ? 'w-[104px] py-[4px] px-2 rounded-b-[3px]'
-                      : 'w-[138px] sm:w-[154px] py-[5px] px-2.5'
-                  }`}
+                  className="f1-tower-main cursor-pointer border border-white/30 border-t-2 border-t-white/85 rounded-[3px] px-2 sm:px-3 py-1.5 text-left min-w-[100px] sm:min-w-[144px]"
                 >
-                  <div
-                    className={`font-display font-bold uppercase tracking-[0.14em] text-white leading-none ${
-                      isShortLandscape || isPortraitNarrow ? 'text-[10px]' : 'text-[12px]'
-                    }`}
-                  >
-                    LAP
+                  <div className="flex items-center justify-between gap-2 sm:gap-3">
+                    <span className="font-display font-bold text-[10px] sm:text-[11px] tracking-[0.14em] uppercase text-white">
+                      TIME TRIAL
+                    </span>
+                    <span className="font-mono-num text-[10px] sm:text-[11px] text-slate-300">L{hud.lap}</span>
                   </div>
-                  <div
-                    key={`lap-${lapSeq}`}
-                    className={`font-mono-num font-bold text-slate-100 leading-tight mt-[1px] inline-block ${
-                      lapSeq > 0 ? 'anim-lap-pulse' : ''
-                    } ${
-                      isShortLandscape || isPortraitNarrow ? 'text-[11px]' : 'text-[13px]'
-                    }`}
-                  >
-                    {hud.lap} <span className="text-slate-400 font-normal">/</span> {hud.totalLaps}
-                  </div>
-                </button>
-
-                {/* Row-locked two-tone split table ensures slate extension aligns pixel-perfectly on every screen */}
-                {visibleRows.length > 0 && (
-                  <div
-                    key={`tower-mode-${towerMode}`}
-                    className={`${
-                      isPortraitNarrow ? 'absolute top-full left-0 z-20' : ''
-                    } flex flex-col border-t border-white/15`}
-                  >
-                    {visibleRows.map((s, idx) => (
-                      <div
-                        key={s.id}
-                        className="flex items-stretch anim-tower-row-in"
-                        style={{ animationDelay: `${Math.min(idx * 36, 220)}ms` }}
-                      >
-                        {/* Left dark driver cell */}
-                        <div
-                          className={`f1-tower-main flex items-center gap-1.5 relative border-x border-b border-white/10 transition-colors duration-200 ${
-                            isShortLandscape
-                              ? 'w-[116px] h-[19px] px-1.5'
-                              : isPortraitNarrow
-                              ? 'w-[132px] h-[22px] px-2'
-                              : 'w-[138px] sm:w-[154px] h-[23px] px-2'
-                          } ${s.isPlayer ? 'bg-white/[0.16] text-white' : 'text-slate-100'}`}
-                        >
-                          {s.isPlayer && (
-                            <span className="absolute left-0 top-0 bottom-0 w-[2.5px] bg-white anim-player-bar-pulse" />
-                          )}
-                          <span
-                            className={`font-mono-num text-right shrink-0 ${
-                              isShortLandscape ? 'w-3 text-[9.5px]' : 'w-3.5 text-[10.5px]'
-                            } ${s.isPlayer ? 'text-white font-bold' : 'text-slate-300'}`}
-                          >
-                            {s.position}
-                          </span>
-                          <span
-                            className={`w-[2.5px] rounded-[1px] shrink-0 ${isShortLandscape ? 'h-3' : 'h-3.5'}`}
-                            style={{ backgroundColor: s.color }}
-                          />
-                          <span
-                            className={`font-display font-bold tracking-wider uppercase truncate ${
-                              isShortLandscape ? 'text-[9.5px]' : 'text-[11px]'
-                            } ${s.isPlayer ? 'text-white' : 'text-slate-100'}`}
-                          >
-                            {s.surname}
-                          </span>
-                        </div>
-
-                        {/* Right attached translucent slate extension cell */}
-                        <div
-                          className={`f1-tower-ext flex items-center justify-between gap-1.5 border-r border-b border-white/15 ${
-                            isShortLandscape
-                              ? 'h-[19px] px-1.5 min-w-[66px]'
-                              : isPortraitNarrow
-                              ? 'h-[22px] px-1.5 min-w-[72px]'
-                              : 'h-[23px] px-2 min-w-[82px]'
-                          } ${s.isPlayer ? 'bg-white/[0.12]' : ''}`}
-                        >
-                          <CompoundBadge compound={s.compound} size="sm" />
-                          <span
-                            className={`font-mono-num font-semibold text-right tracking-tight ${
-                              isShortLandscape ? 'text-[9px]' : 'text-[10.5px]'
-                            } ${s.isPlayer ? 'text-white/90' : 'text-white'}`}
-                          >
-                            {s.relativeGapText}
-                          </span>
-                        </div>
+                  {towerMode !== 'collapsed' && (
+                    <div className="mt-1 pt-1 border-t border-white/10 flex flex-col gap-0.5 text-[10px]">
+                      <div className="flex justify-between gap-3">
+                        <span className="text-slate-400 uppercase">Best</span>
+                        <span className="font-mono-num text-emerald-300 font-semibold">{formatLapTime(hud.bestLapMs)}</span>
                       </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  cycleTowerMode();
-                }}
-                className="f1-tower-main cursor-pointer border border-white/30 border-t-2 border-t-white/85 rounded-[3px] px-2 sm:px-3 py-1.5 text-left min-w-[100px] sm:min-w-[144px]"
-              >
-                <div className="flex items-center justify-between gap-2 sm:gap-3">
-                  <span className="font-display font-bold text-[10px] sm:text-[11px] tracking-[0.14em] uppercase text-white">
-                    TIME TRIAL
-                  </span>
-                  <span className="font-mono-num text-[10px] sm:text-[11px] text-slate-300">L{hud.lap}</span>
-                </div>
-                {towerMode !== 'collapsed' && (
-                  <div className="mt-1 pt-1 border-t border-white/10 flex flex-col gap-0.5 text-[10px]">
-                    <div className="flex justify-between gap-3">
-                      <span className="text-slate-400 uppercase">Best</span>
-                      <span className="font-mono-num text-emerald-300 font-semibold">{formatLapTime(hud.bestLapMs)}</span>
+                      <div className="flex justify-between gap-3">
+                        <span className="text-slate-400 uppercase">Record</span>
+                        <span className="font-mono-num text-purple-300 font-semibold">
+                          {formatLapTime(hud.personalBestMs)}
+                        </span>
+                      </div>
                     </div>
-                    <div className="flex justify-between gap-3">
-                      <span className="text-slate-400 uppercase">Record</span>
-                      <span className="font-mono-num text-purple-300 font-semibold">
-                        {formatLapTime(hud.personalBestMs)}
-                      </span>
-                    </div>
-                  </div>
-                )}
-              </button>
-            )}
-            {isPortraitNarrow && renderMinimap('w-[86px] h-[88px] mt-1.5', true)}
-            {isShortLandscape && renderMinimap('w-[62px] h-[62px]', true)}
-          </div>
+                  )}
+                </button>
+              )}
+              {isPortraitNarrow && renderMinimap('w-[86px] h-[88px] mt-1.5', true)}
+            </div>
+          );
 
-          {/* TOP-CENTER: Inline 5-Red-Light Start Gantry on Desktop & Phone Landscape */}
-          {!isPortraitNarrow && <div className="pt-0.5">{renderGantryAndAlerts()}</div>}
+          return (
+            <div className="flex items-start justify-between gap-2 w-full">
+              {/* TOP-LEFT: Timing tower on desktop/portrait; kept completely open in landscape */}
+              {!isShortLandscape ? renderTimingTower() : <div className="w-1 shrink-0" />}
+
+              {/* TOP-CENTER: Inline 5-Red-Light Start Gantry on Desktop & Phone Landscape */}
+              {!isPortraitNarrow && <div className="pt-0.5">{renderGantryAndAlerts()}</div>}
 
           {/* TOP-RIGHT: Sleek F1 Position / Lap Timer / S1-S2-S3 Bar + Utility Controls */}
           <div className={`flex flex-col items-end ${isShortLandscape ? 'gap-1' : 'gap-1.5'} ${isPortraitNarrow ? 'min-w-0 max-w-[calc(100vw-138px)]' : 'shrink-0'} anim-telemetry-right-in`}>
@@ -1144,8 +1192,16 @@ export const RaceHud: React.FC<RaceHudProps> = ({
                 <Pause className="w-3 h-3" />
               </button>
             </div>
+            {isShortLandscape && (
+              <div className="flex items-start justify-end gap-1.5 pt-0.5">
+                {renderMinimap('w-[62px] h-[62px]', true)}
+                {renderTimingTower()}
+              </div>
+            )}
           </div>
         </div>
+          );
+        })()}
 
         {/* Dedicated centered second row for start lights & track alerts on narrow portrait */}
         {isPortraitNarrow && <div className="flex justify-center w-full">{renderGantryAndAlerts()}</div>}
@@ -1168,9 +1224,10 @@ export const RaceHud: React.FC<RaceHudProps> = ({
             </div>
           )}
           <TouchSteering compact onSteer={(val) => onTouchInput({ steer: val })} />
-          {renderDashTrapezoid(true)}
 
-          <div className="pointer-events-auto flex flex-col gap-1 shrink-0 w-[138px]">
+          <div className="pointer-events-auto flex flex-col items-end gap-1 shrink-0">
+            {renderDashTrapezoid(true)}
+            <div className="flex flex-col gap-1 shrink-0 w-[138px]">
             <div className="grid grid-cols-2 gap-1">
               <button
                 type="button"
@@ -1279,6 +1336,7 @@ export const RaceHud: React.FC<RaceHudProps> = ({
               >
                 GAS
               </button>
+            </div>
             </div>
           </div>
         </div>

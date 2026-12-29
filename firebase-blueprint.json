@@ -1,0 +1,133 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Private per-user Apex Corsa profile storing chosen driver username and saved game progress without exposing PII.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID matching document ID."
+        },
+        "username": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 18,
+          "pattern": "^[a-zA-Z0-9 _\\-]+$",
+          "description": "Player display username shown in the garage and story radio."
+        },
+        "records": {
+          "type": "object",
+          "description": "Best lap records keyed by circuitId (max 16 entries)."
+        },
+        "customLiveries": {
+          "type": "object",
+          "description": "Custom team paint hex overrides keyed by teamId (max 20 entries)."
+        },
+        "storyState": {
+          "type": "object",
+          "description": "Compact Apex & Ashes career progress (playerUsername, loyalty, respect, selectedEpisode, episodes map max 15 entries)."
+        },
+        "championship": {
+          "type": "object",
+          "description": "Optional active ChampionshipSeason state or null when no season is active."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when account document was first created (immutable)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last account or progress update."
+        }
+      },
+      "required": [
+        "uid",
+        "username",
+        "records",
+        "customLiveries",
+        "storyState",
+        "championship",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Public per-circuit global lap record entry containing only non-PII racing metadata.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID matching document ID."
+        },
+        "circuitId": {
+          "type": "string",
+          "enum": ["monza", "monaco", "spa", "silverstone", "suzuka", "interlagos", "montreal", "singapore"],
+          "description": "Circuit ID matching parent collection segment."
+        },
+        "username": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 18,
+          "pattern": "^[a-zA-Z0-9 _\\-]+$",
+          "description": "Public driver display name."
+        },
+        "bestLapMs": {
+          "type": "number",
+          "minimum": 15000,
+          "maximum": 600000,
+          "description": "Fastest valid lap time in milliseconds."
+        },
+        "teamId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Constructor livery ID used for the lap."
+        },
+        "weather": {
+          "type": "string",
+          "enum": ["dry", "overcast", "wet"],
+          "description": "Track weather condition when lap was set."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the submission."
+        }
+      },
+      "required": [
+        "uid",
+        "circuitId",
+        "username",
+        "bestLapMs",
+        "teamId",
+        "weather",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserAccount"
+      },
+      "description": "Private player account and saved game progress document strictly owned by userId."
+    },
+    "/leaderboards/{circuitId}/entries/{userId}": {
+      "schema": {
+        "$ref": "#/entities/LeaderboardEntry"
+      },
+      "description": "Global per-circuit leaderboard entries; publicly readable (bounded limit), strictly owner-written."
+    }
+  }
+}

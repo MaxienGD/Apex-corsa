@@ -373,10 +373,10 @@ function buildSuperyacht(
   length: number,
   isNight: boolean,
   trackD: <T extends { dispose: () => void }>(d: T) => T,
-  hullWhiteMat: THREE.MeshPhysicalMaterial,
+  hullWhiteMat: THREE.MeshStandardMaterial,
   hullAccentMat: THREE.MeshStandardMaterial,
   teakMat: THREE.MeshStandardMaterial,
-  glassMat: THREE.MeshPhysicalMaterial,
+  glassMat: THREE.MeshStandardMaterial,
   glowMat: THREE.MeshStandardMaterial
 ): THREE.Group {
   const g = new THREE.Group();
@@ -666,13 +666,11 @@ export function buildMonacoEnvironment(opts: MonacoEnvOptions): void {
   const seaGeo = trackD(new THREE.PlaneGeometry(3800, 3800));
   seaGeo.rotateX(-Math.PI / 2);
   const seaMat = trackD(
-    new THREE.MeshPhysicalMaterial({
+    new THREE.MeshStandardMaterial({
       color: isNight ? 0x092438 : 0xffffff,
       map: isNight ? null : waterTex,
-      roughness: isWet ? 0.22 : 0.12,
-      metalness: 0.22,
-      clearcoat: 0.92,
-      clearcoatRoughness: 0.15,
+      roughness: isWet ? 0.24 : 0.14,
+      metalness: 0.4,
     })
   );
   const sea = new THREE.Mesh(seaGeo, seaMat);
@@ -870,12 +868,12 @@ export function buildMonacoEnvironment(opts: MonacoEnvOptions): void {
 
   // Shared materials for composite superyachts
   const hullWhiteMat = trackD(
-    new THREE.MeshPhysicalMaterial({ color: 0xf3f6fa, roughness: 0.2, metalness: 0.08, clearcoat: 0.85 })
+    new THREE.MeshStandardMaterial({ color: 0xf3f6fa, roughness: 0.24, metalness: 0.14 })
   );
   const hullAccentMat = trackD(new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.35, metalness: 0.4 }));
   const teakMat = trackD(new THREE.MeshStandardMaterial({ color: 0x8f6239, roughness: 0.82 }));
   const yachtGlassMat = trackD(
-    new THREE.MeshPhysicalMaterial({ color: 0x1e3a5f, roughness: 0.08, metalness: 0.72, clearcoat: 0.9 })
+    new THREE.MeshStandardMaterial({ color: 0x1e3a5f, roughness: 0.12, metalness: 0.72 })
   );
   const yachtGlowMat = trackD(
     new THREE.MeshStandardMaterial({
@@ -939,12 +937,11 @@ export function buildMonacoEnvironment(opts: MonacoEnvOptions): void {
   const terracottaMat = trackD(new THREE.MeshStandardMaterial({ color: isNight ? 0x7c2d12 : 0xb85637, roughness: 0.78 }));
   const trimWhiteMat = trackD(new THREE.MeshStandardMaterial({ color: 0xded7cb, roughness: 0.62 }));
   const poolTileMat = trackD(
-    new THREE.MeshPhysicalMaterial({
+    new THREE.MeshStandardMaterial({
       color: 0x06b6d4,
       map: trackD(createPoolWaterTexture(maxAniso)),
-      roughness: 0.26,
-      metalness: 0.08,
-      clearcoat: 0.35,
+      roughness: 0.28,
+      metalness: 0.15,
     })
   );
 

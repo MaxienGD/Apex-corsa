@@ -32,6 +32,7 @@ export interface CircuitBiome {
   scenery: 'park' | 'harbor' | 'forest' | 'airfield';
   hasWater?: boolean;
   waterY?: number;
+  isNight?: boolean;
 }
 
 export interface CircuitDef {
@@ -548,6 +549,172 @@ export const CIRCUITS: CircuitDef[] = [
       hemiGround: '#3d5830',
       hemiIntensity: 0.94,
       scenery: 'park',
+    },
+  },
+  {
+    id: 'montreal',
+    name: 'Circuit Gilles-Villeneuve',
+    shortName: 'Montreal',
+    country: 'Canada',
+    countryCode: 'CAN',
+    lengthLabel: '4.36 km',
+    corners: 14,
+    trackWidth: 14.5,
+    runoffWidth: 3.1,
+    defaultLaps: 3,
+    sampleCount: 620,
+    sectorSplits: [0.42, 0.69],
+    drsZones: [
+      { startT: 0.49, endT: 0.58 }, // Back straight (T7 -> T8)
+      { startT: 0.77, endT: 0.91 }, // Droit du Casino (Casino Straight)
+      { startT: 0.97, endT: 0.08 }, // Main start/finish straight
+    ],
+    waypoints: [
+      // Start/Finish straight heading LEFT (-X) toward Virage Senna (T1-T2)
+      { x: -16, y: 0.2, z: 68 },
+      { x: -102, y: 0.2, z: 68 },
+      { x: -182, y: 0.3, z: 68 },
+      // T1 (subtle left entry dip) -> T2 (Virage Senna clockwise hairpin right)
+      { x: -222, y: 0.5, z: 80 },
+      { x: -258, y: 0.6, z: 98 },
+      { x: -292, y: 0.5, z: 84 },
+      { x: -296, y: 0.3, z: 44 },
+      { x: -266, y: 0.2, z: 10 },
+      // Approach along northern shore toward T3-T4 chicane
+      { x: -214, y: 0.2, z: -26 },
+      { x: -170, y: 0.2, z: -56 },
+      // T3 (right) -> T4 (left) chicane
+      { x: -144, y: 0.2, z: -56 },
+      { x: -116, y: 0.2, z: -42 },
+      { x: -86, y: 0.2, z: -54 },
+      // Fast T5 left sweeper along Saint Lawrence shore
+      { x: -50, y: 0.2, z: -88 },
+      { x: -8, y: 0.2, z: -102 },
+      // Approach toward T6-T7 chicane
+      { x: 30, y: 0.2, z: -94 },
+      // T6 (right) -> T7 (left) chicane
+      { x: 56, y: 0.2, z: -98 },
+      { x: 72, y: 0.2, z: -120 },
+      { x: 108, y: 0.2, z: -128 },
+      // Fast back straight heading +X/+Z toward T8-T9
+      { x: 158, y: 0.2, z: -116 },
+      { x: 222, y: 0.2, z: -96 },
+      // T8 (right) -> T9 (left) chicane near yellow Concorde overpass
+      { x: 254, y: 0.2, z: -78 },
+      { x: 262, y: 0.2, z: -44 },
+      { x: 288, y: 0.2, z: -22 },
+      // Long flat-out DRS run toward L'Épingle Hairpin (T10)
+      { x: 326, y: 0.2, z: 4 },
+      { x: 374, y: 0.2, z: 32 },
+      // T10 (The Hairpin / L'Épingle — wide 180° clockwise right)
+      { x: 416, y: 0.3, z: 54 },
+      { x: 424, y: 0.3, z: 86 },
+      { x: 392, y: 0.3, z: 102 },
+      // T11 gentle kink exiting hairpin onto Droit du Casino
+      { x: 346, y: 0.2, z: 98 },
+      // Droit du Casino (Casino Straight — ultra-fast DRS & Speed Trap heading -X)
+      { x: 266, y: 0.2, z: 104 },
+      { x: 186, y: 0.2, z: 104 },
+      { x: 112, y: 0.2, z: 104 },
+      // T13 (right) -> T14 (left) Wall of Champions final chicane
+      { x: 84, y: 0.2, z: 98 },
+      { x: 64, y: 0.2, z: 76 },
+      { x: 30, y: 0.2, z: 68 },
+    ],
+    biome: {
+      skyTop: '#16529e',
+      skyHorizon: '#a4d3f5',
+      fogColor: '#b9daf2',
+      fogDensity: 0.0008,
+      groundColor: '#3f7337',
+      groundAccent: '#2e5829',
+      runoffColor: '#b9a684',
+      asphaltTint: '#282d35',
+      kerbA: '#d91f26',
+      kerbB: '#f8fafc',
+      barrierColor: '#e5e7eb',
+      sunColor: '#fff4d6',
+      sunIntensity: 2.75,
+      sunPos: [185, 195, 130],
+      hemiSky: '#a2d2fb',
+      hemiGround: '#3d5832',
+      hemiIntensity: 0.96,
+      scenery: 'park',
+    },
+  },
+  {
+    id: 'singapore',
+    name: 'Marina Bay Street Circuit',
+    shortName: 'Singapore',
+    country: 'Singapore',
+    countryCode: 'SGP',
+    lengthLabel: '4.94 km',
+    corners: 19,
+    trackWidth: 14.5,
+    runoffWidth: 3.4,
+    defaultLaps: 3,
+    sampleCount: 560,
+    sectorSplits: [0.33, 0.67],
+    drsZones: [
+      { startT: 0.91, endT: 0.06 }, // Pit straight under floodlights
+      { startT: 0.17, endT: 0.30 }, // Raffles Blvd DRS blast
+      { startT: 0.56, endT: 0.70 }, // Esplanade waterfront straight
+    ],
+    waypoints: [
+      // Pit Straight (heading -Z with Marina Bay Sands across the water to the right!)
+      { x: 0, y: 0.4, z: 96 },
+      { x: 0, y: 0.4, z: 6 },
+      { x: 0, y: 0.4, z: -92 },
+      // T1-T3 Sheares complex (sharp left, sweeping right, fast exit left)
+      { x: -18, y: 0.4, z: -136 },
+      { x: -56, y: 0.4, z: -146 },
+      { x: -88, y: 0.4, z: -120 },
+      // T5 -> Raffles Blvd long fast DRS blast heading west
+      { x: -140, y: 0.4, z: -134 },
+      { x: -214, y: 0.4, z: -130 },
+      { x: -268, y: 0.4, z: -102 },
+      // T7 Memorial left hairpin
+      { x: -278, y: 0.4, z: -56 },
+      { x: -242, y: 0.4, z: -18 },
+      // St Andrew's Road running past the green Padang lawn & City Hall colonnade
+      { x: -206, y: 0.4, z: 16 },
+      { x: -222, y: 0.4, z: 68 },
+      { x: -208, y: 0.4, z: 118 },
+      // T10-T12 Anderson Bridge chicane curving onto Esplanade Drive
+      { x: -168, y: 0.4, z: 158 },
+      { x: -122, y: 0.4, z: 174 },
+      // Esplanade Drive fast waterfront straight facing Marina Bay skyline!
+      { x: -64, y: 0.4, z: 204 },
+      { x: -4, y: 0.4, z: 218 },
+      { x: 52, y: 0.4, z: 206 },
+      // T16-T18 Bayfront Waterfront stadium sweep framing Helix & MBS
+      { x: 76, y: 0.4, z: 174 },
+      { x: 58, y: 0.4, z: 146 },
+      { x: 28, y: 0.4, z: 142 },
+      { x: 2, y: 0.4, z: 128 },
+    ],
+    biome: {
+      skyTop: '#07142b',
+      skyHorizon: '#142c52',
+      fogColor: '#0c1c36',
+      fogDensity: 0.001,
+      groundColor: '#131d2b',
+      groundAccent: '#0f172a',
+      runoffColor: '#334155',
+      asphaltTint: '#202632',
+      kerbA: '#ef4444',
+      kerbB: '#f8fafc',
+      barrierColor: '#cbd5e1',
+      sunColor: '#93c5fd',
+      sunIntensity: 0.92,
+      sunPos: [150, 145, 95],
+      hemiSky: '#3b82f6',
+      hemiGround: '#1e293b',
+      hemiIntensity: 0.62,
+      scenery: 'harbor',
+      hasWater: true,
+      waterY: -0.25,
+      isNight: true,
     },
   },
 ];

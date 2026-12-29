@@ -3,12 +3,28 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { getCircuitById } from './circuits';
 import { buildTrackData, computeSlopeAngles, normalizePointForMinimap, TrackData } from './trackMath';
 import { buildTrackEnvironment, BuiltTrackScene } from './trackModel';
-import { buildF1CarMesh, CarMeshRig, createSharedCarAssets, SharedCarAssets } from './carModel';
+import { applyGhostHologramStyle, buildF1CarMesh, CarMeshRig, createSharedCarAssets, SharedCarAssets } from './carModel';
+import {
+  computeGhostDeltaMs,
+  GhostRecorder,
+  loadGhostForCircuit,
+  sampleGhostAtTime,
+  saveGhostIfFaster,
+  StoredGhostLap,
+} from './ghost';
+import {
+  buildWeatherTimeline,
+  evaluateDynamicWeather,
+  WeatherKeyframe,
+} from './dynamicWeather';
+import { getTimeOfDayAtmosphere, resolveEffectiveTimeOfDay, TimeOfDayAtmosphere } from './timeOfDay';
 import { GarageShowroom } from './garageScene';
 import {
   createCarbonTexture,
   createContactShadowTexture,
+  createLeafTexture,
   createRainStreakTexture,
+  createSkyCanopyEnvTexture,
   createSprayMistTexture,
   createWetGlowTexture,
   createWheelRimTexture,
@@ -85,10 +101,18 @@ export interface EngineCallbacks {
 
 const CAMERA_ORDER: CameraMode[] = ['chase', 'tcam', 'cockpit', 'far'];
 
-// Reusable module-scope scratch vectors (zero GC in render loop)
+// Reusable module-scope scratch vectors & colors (zero GC in render loop)
 const _camDesired = new THREE.Vector3();
 const _camTarget = new THREE.Vector3();
 const _camLookDesired = new THREE.Vector3();
+const _normalPos = new THREE.Vector3();
+const _normalLook = new THREE.Vector3();
+const _cOvercastTop = new THREE.Color('#2c3d4f');
+const _cOvercastHoriz = new THREE.Color('#647687');
+const _cOvercastSun = new THREE.Color('#cbd5e1');
+const _cFogWet = new THREE.Color('#4a5763');
+const _cSunbreak = new THREE.Color('#fde68a');
+const _cSunbreakLight = new THREE.Color('#ffefc2');
 
 export class RaceEngine {
   private container: HTMLElement;
@@ -118,12 +142,32 @@ export class RaceEngine {
   private sprayAge: Float32Array | null = null;
   private sprayLife: Float32Array | null = null;
   private sprayCursor = 0;
+  private sparkMesh: THREE.InstancedMesh | null = null;
+  private sparkPos: Float32Array | null = null;
+  private sparkVel: Float32Array | null = null;
+  private sparkAge: Float32Array | null = null;
+  private sparkLife: Float32Array | null = null;
+  private sparkFloorY: Float32Array | null = null;
+  private sparkCursor = 0;
+  private sparkDummy = new THREE.Object3D();
+  private sparkColor = new THREE.Color();
   private wetGlowTex: THREE.CanvasTexture | null = null;
   private wetTailReflections: Map<string, THREE.Mesh> = new Map();
   private weatherTime = 0;
   private rainIntensity = 1.0;
   private sunbreakLevel = 0.0;
   private playerInSpray = 0.0;
+  private weatherTimeline: WeatherKeyframe[] = [];
+  private currentWetness = 0.0;
+  private currentCloudCover = 0.14;
+  private currentWeatherLabel = 'Clear';
+  private currentForecastLabel = 'Steady';
+  private ghostRecorder = new GhostRecorder();
+  private activeGhostLap: StoredGhostLap | null = null;
+  private ghostRig: CarMeshRig | null = null;
+  private ghostDisposeStyle: (() => void) | null = null;
+  private ghostEnabled = true;
+  private ghostDeltaMs: number | null = null;
   private exhaustState: Map<
     string,
     { prevGear: number; prevThrottle: number; throttle: number; popTimer: number; popIntensity: number; heat: number }
@@ -161,6 +205,14 @@ export class RaceEngine {
     startZoom: number;
   } | null = null;
   private envMapTex: THREE.Texture | null = null;
+  private dynamicEnvTex: THREE.Texture | null = null;
+  private lastEnvKey = '';
+  private leafMesh: THREE.InstancedMesh | null = null;
+  private leafTex: THREE.CanvasTexture | null = null;
+  private leafPos: Float32Array | null = null;
+  private leafVel: Float32Array | null = null;
+  private leafRot: Float32Array | null = null;
+  private leafDummy = new THREE.Object3D();
   private cars: CarState[] = [];
   private carRigs: Map<string, CarMeshRig> = new Map();
 
@@ -252,16 +304,16 @@ export class RaceEngine {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 0.94;
     const isTouch =
       typeof window !== 'undefined' &&
       ('ontouchstart' in window || navigator.maxTouchPoints > 0);
     this.renderer.setPixelRatio(
-      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, isTouch ? 1.5 : 2)
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.5)
     );
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.maxAniso = Math.min(this.renderer.capabilities.getMaxAnisotropy(), 8);
+    this.maxAniso = Math.min(this.renderer.capabilities.getMaxAnisotropy(), isTouch ? 4 : 8);
 
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
@@ -292,7 +344,7 @@ export class RaceEngine {
       this.sunLight.shadow.mapSize.set(1024, 1024);
       this.sunLight.shadow.camera.near = 20;
       this.sunLight.shadow.camera.far = 420;
-      const d = 80;
+      const d = 64;
       this.sunLight.shadow.camera.left = -d;
       this.sunLight.shadow.camera.right = d;
       this.sunLight.shadow.camera.top = d;
@@ -517,17 +569,24 @@ export class RaceEngine {
     const prevStoryEp = this.config.story?.episodeNumber ?? null;
     const prevAtmo = this.config.story?.atmosphere ?? 'day';
     const prevNeon = this.config.story?.neonTheme ?? null;
+    const prevBiomeNight = Boolean(getCircuitById(prevCircuit).biome.isNight);
+    const prevTod = resolveEffectiveTimeOfDay(this.config.timeOfDay, prevBiomeNight, prevAtmo);
+    const prevIsNight = prevTod === 'night';
 
     this.config = { ...this.config, ...next };
     this.audio.setTeamProfile(this.config.teamId);
 
     const nextAtmo = this.config.story?.atmosphere ?? 'day';
     const nextNeon = this.config.story?.neonTheme ?? null;
+    const nextBiomeNight = Boolean(getCircuitById(this.config.circuitId).biome.isNight);
+    const nextTod = resolveEffectiveTimeOfDay(this.config.timeOfDay, nextBiomeNight, nextAtmo);
+    const nextIsNight = nextTod === 'night';
     const needTrackRebuild =
       prevCircuit !== this.config.circuitId ||
       prevWeather !== this.config.weather ||
       prevAtmo !== nextAtmo ||
-      prevNeon !== nextNeon;
+      prevNeon !== nextNeon ||
+      prevIsNight !== nextIsNight;
     const needCarsRebuild =
       needTrackRebuild ||
       prevTeam !== this.config.teamId ||
@@ -544,6 +603,8 @@ export class RaceEngine {
       this.camInitialized = false;
     } else if (prevAssists !== this.config.assists) {
       this.updateRacingLineVisibility();
+    } else if (prevTod !== nextTod) {
+      this.applyAtmosphereMood(this.gameState === 'title');
     }
 
     if (this.garageShowroom && (prevTeam !== this.config.teamId || prevCompound !== this.config.compound)) {
@@ -833,8 +894,11 @@ export class RaceEngine {
     // Automatically hide ceiling, trusses & softboxes whenever the camera looks down from above
     this.garageShowroom.setOverheadVisible(camY < 5.1);
 
-    this.camera.position.set(camX, camY, camZ);
-    this.camera.lookAt(0, targetY, lookZ);
+    const rightOffset = isShortLandscape && !overrideCamPos ? 1.35 * (1 - topBlend * 0.55) : 0;
+    const lookX = Math.cos(yaw) * rightOffset;
+    const lookZOffset = -Math.sin(yaw) * rightOffset;
+    this.camera.position.set(camX + lookX, camY, camZ + lookZOffset);
+    this.camera.lookAt(lookX, targetY, lookZ + lookZOffset);
     this.renderer.render(this.garageShowroom.scene, this.camera);
   }
 
@@ -870,6 +934,24 @@ export class RaceEngine {
 
     this.rebuildCars();
     this.updateRacingLineVisibility();
+
+    // Initialize dynamic weather timeline (always static in Time Trial for fair leaderboard laps!)
+    const dynamicEnabled = this.config.mode !== 'timetrial' && Boolean(this.config.dynamicWeather);
+    const seed = this.config.circuitId.charCodeAt(0) * 31 + this.config.laps * 7 + Math.floor(Date.now() / 60000);
+    this.weatherTimeline = buildWeatherTimeline(this.config.weather, seed, dynamicEnabled);
+    const initW = evaluateDynamicWeather(this.weatherTimeline, 0);
+    this.currentWetness = initW.wetness;
+    this.currentCloudCover = initW.cloudCover;
+    this.currentWeatherLabel = initW.weatherLabel;
+    this.currentForecastLabel = initW.forecastLabel;
+    this.rainIntensity = initW.rainIntensity;
+
+    // Initialize live Ghost Car recording & PB hologram playback
+    this.ghostEnabled = this.config.ghostEnabled !== false;
+    this.ghostRecorder.reset();
+    this.ghostDeltaMs = null;
+    this.activeGhostLap = loadGhostForCircuit(this.config.circuitId);
+    this.rebuildGhostRig();
 
     this.gameState = 'playing';
     document.body.dataset.state = 'playing';
@@ -1405,9 +1487,9 @@ export class RaceEngine {
     }
   }
 
-  public returnToTitle(): void {
+  public returnToTitle(targetView: 'menu' | 'garage' = 'menu'): void {
     this.gameState = 'title';
-    this.titleView = 'menu';
+    this.titleView = targetView;
     this.titleCamTransition = null;
     this.preRaceActive = false;
     this.preRacePhase = 'none';
@@ -1419,10 +1501,14 @@ export class RaceEngine {
     this.setStartLights(0);
     this.audio.setMusicMode('title');
     this.audio.updateTelemetry(0, 0, 0, false, false);
-    this.rebuildCars();
-    this.applyAtmosphereMood(true);
-    this.camInitialized = false;
-    this.updateCamera(0.016, true);
+    if (targetView === 'garage') {
+      this.setTitleView('garage');
+    } else {
+      this.rebuildCars();
+      this.applyAtmosphereMood(true);
+      this.camInitialized = false;
+      this.updateCamera(0.016, true);
+    }
     this.callbacks.onStateChange('title');
     this.pushHud(true);
   }
@@ -1509,6 +1595,21 @@ export class RaceEngine {
       (this.tireSprayPoints.material as THREE.Material).dispose();
       this.tireSprayPoints = null;
     }
+    if (this.sparkMesh) {
+      this.scene.remove(this.sparkMesh);
+      this.sparkMesh.geometry.dispose();
+      (this.sparkMesh.material as THREE.Material).dispose();
+      this.sparkMesh = null;
+    }
+    if (this.leafMesh) {
+      this.scene.remove(this.leafMesh);
+      this.leafMesh.geometry.dispose();
+      (this.leafMesh.material as THREE.Material).dispose();
+      this.leafMesh = null;
+      this.leafPos = null;
+      this.leafVel = null;
+      this.leafRot = null;
+    }
     if (this.nightLightsGroup) {
       this.scene.remove(this.nightLightsGroup);
       this.nightLightsGroup.traverse((obj) => {
@@ -1524,30 +1625,32 @@ export class RaceEngine {
 
     const { biome } = this.trackData.circuit;
     const isWet = this.config.weather === 'wet' || this.config.story?.atmosphere === 'rain';
-    const isNight = this.config.story?.atmosphere === 'night';
+    const effTod = resolveEffectiveTimeOfDay(this.config.timeOfDay, biome.isNight, this.config.story?.atmosphere);
+    const atm = getTimeOfDayAtmosphere(effTod, biome);
+    const isNight = atm.isNight;
     const isOvercast = this.config.weather === 'overcast';
 
     const fogColor = new THREE.Color(
-      isNight ? '#0a1020' : isWet ? '#4a5763' : isOvercast ? '#9cb0c2' : biome.fogColor
+      isNight ? atm.fogColor : isWet ? '#4a5763' : isOvercast ? '#9cb0c2' : atm.fogColor
     );
     this.scene.background = fogColor;
     this.scene.fog = new THREE.FogExp2(
       fogColor.getHex(),
-      isNight ? 0.0021 : isWet ? biome.fogDensity * 1.45 : biome.fogDensity
+      isNight ? atm.fogDensity : isWet ? atm.fogDensity * 1.4 : atm.fogDensity
     );
 
-    this.sunLight.color.set(isNight ? '#7aa2f7' : isWet ? '#cbd5e1' : biome.sunColor);
+    this.sunLight.color.set(isNight ? atm.sunColor : isWet ? '#cbd5e1' : atm.sunColor);
     this.sunLight.intensity = isNight
-      ? 0.28
+      ? atm.sunIntensity
       : isWet
-        ? biome.sunIntensity * 0.55
+        ? atm.sunIntensity * 0.55
         : isOvercast
-          ? biome.sunIntensity * 0.72
-          : biome.sunIntensity;
-    this.sunLight.position.set(...biome.sunPos);
-    this.hemiLight.color.set(isNight ? '#243a63' : isWet ? '#94a3b8' : biome.hemiSky);
-    this.hemiLight.groundColor.set(isNight ? '#05070e' : biome.hemiGround);
-    this.hemiLight.intensity = isNight ? 0.34 : isWet ? biome.hemiIntensity * 0.85 : biome.hemiIntensity;
+          ? atm.sunIntensity * 0.72
+          : atm.sunIntensity;
+    this.sunLight.position.set(...atm.sunPos);
+    this.hemiLight.color.set(isNight ? atm.hemiSky : isWet ? '#94a3b8' : atm.hemiSky);
+    this.hemiLight.groundColor.set(atm.hemiGround);
+    this.hemiLight.intensity = isNight ? atm.hemiIntensity : isWet ? atm.hemiIntensity * 0.85 : atm.hemiIntensity;
 
     const theme = this.config.story?.neonTheme ?? 'jeddah';
     const neonHex =
@@ -1561,19 +1664,29 @@ export class RaceEngine {
               ? '#fbbf24'
               : '#00e5ff';
 
+    const isGoldenHour = effTod === 'sunrise' || effTod === 'sunset' || effTod === 'evening';
     this.builtTrack = buildTrackEnvironment(
       this.trackData,
       isWet ? 'wet' : this.config.weather,
       this.maxAniso,
       !this.isSoftwareGl,
-      { isNight, neonHex }
+      { isNight, neonHex, sunPos: atm.sunPos, sunColor: atm.sunColor, isGoldenHour }
     );
     this.scene.add(this.builtTrack.group);
 
+    this.lastEnvKey = '';
+    this.updateSkyCanopyEnvironment(atm, isWet);
     this.buildRacingLine();
-    if (isWet) {
+    this.buildSparks();
+    this.buildDriftingLeaves();
+    if (isWet || this.config.dynamicWeather) {
       this.buildRain();
       this.buildTireSpray();
+      const rp = this.rainPoints as THREE.Points | null;
+      if (!isWet && rp) {
+        (rp.material as THREE.PointsMaterial).opacity = 0;
+        rp.visible = false;
+      }
     }
     if (isNight) {
       // Softly darken daylight architectural materials & dial back studio PMREM reflections for midnight contrast
@@ -1639,63 +1752,173 @@ export class RaceEngine {
         this.builtTrack.skyUniforms.sunColor.value.set('#ffec9e');
         this.builtTrack.skyUniforms.cloudOpacity.value = 0.28;
       }
+      this.updateSkyCanopyEnvironment(
+        {
+          ...getTimeOfDayAtmosphere('sunset', biome),
+          skyTop: '#8e3214',
+          skyHorizon: '#ffbf4a',
+          sunColor: '#ffec9e',
+          sunPos: [sunVec.x * 160, 42, sunVec.z * 160],
+        },
+        false
+      );
+      this.updateHeadlightBeams(true);
       return;
     }
 
-    const isNight = !isTitleSunset && this.config.story?.atmosphere === 'night';
-    if (isNight) {
-      const theme = this.config.story?.neonTheme ?? 'jeddah';
+    const effTod = resolveEffectiveTimeOfDay(this.config.timeOfDay, biome.isNight, this.config.story?.atmosphere);
+    const atm = getTimeOfDayAtmosphere(effTod, biome);
+
+    if (!isTitleSunset && atm.isNight) {
+      const theme = this.config.story?.neonTheme ?? (this.config.circuitId === 'singapore' ? 'singapore' : 'jeddah');
       const horizonHex =
         theme === 'vegas'
           ? '#2a1142'
           : theme === 'abudhabi'
             ? '#0a2d3d'
             : theme === 'singapore'
-              ? '#0b2530'
+              ? atm.skyHorizon
               : theme === 'desert'
                 ? '#2c1f14'
                 : '#111d36';
-      const fogCol = new THREE.Color(theme === 'vegas' ? '#130b24' : '#090e1c');
+      const fogCol = new THREE.Color(theme === 'vegas' ? '#130b24' : atm.fogColor);
       this.scene.background = fogCol;
-      this.scene.fog = new THREE.FogExp2(fogCol.getHex(), 0.0022);
+      this.scene.fog = new THREE.FogExp2(fogCol.getHex(), atm.fogDensity);
 
-      this.sunLight.color.set(theme === 'vegas' ? '#c084fc' : theme === 'desert' ? '#fcd34d' : '#7aa2f7');
-      this.sunLight.intensity = 0.24;
-      this.sunLight.position.set(140, 110, 60);
-      this.rimLight.intensity = 0.14;
-      this.hemiLight.color.set(theme === 'abudhabi' ? '#0891b2' : theme === 'vegas' ? '#9333ea' : '#2563eb');
-      this.hemiLight.groundColor.set('#03050b');
-      this.hemiLight.intensity = 0.24;
+      this.sunLight.color.set(theme === 'vegas' ? '#c084fc' : theme === 'desert' ? '#fcd34d' : atm.sunColor);
+      this.sunLight.intensity = atm.sunIntensity;
+      this.sunLight.position.set(...atm.sunPos);
+      this.rimLight.intensity = atm.rimIntensity;
+      this.hemiLight.color.set(theme === 'abudhabi' ? '#0891b2' : theme === 'vegas' ? '#9333ea' : atm.hemiSky);
+      this.hemiLight.groundColor.set(atm.hemiGround);
+      this.hemiLight.intensity = atm.hemiIntensity;
 
       if (this.builtTrack) {
-        this.builtTrack.skyUniforms.topColor.value.set('#02040a');
+        this.builtTrack.skyUniforms.topColor.value.set(atm.skyTop);
         this.builtTrack.skyUniforms.bottomColor.value.set(horizonHex);
         this.builtTrack.skyUniforms.sunDir.value.set(0.2, -0.15, -0.9).normalize();
         this.builtTrack.skyUniforms.sunColor.value.set(theme === 'vegas' ? '#f472b6' : '#38bdf8');
-        this.builtTrack.skyUniforms.cloudOpacity.value = 0.08;
+        this.builtTrack.skyUniforms.cloudOpacity.value = atm.cloudOpacity;
+        this.builtTrack.skyUniforms.sunbreak.value = 0;
       }
+      this.updateSkyCanopyEnvironment(atm, isWet);
+      this.updateHeadlightBeams(true);
       return;
     }
 
-    const fogColor = new THREE.Color(isWet ? '#4a5763' : isOvercast ? '#9cb0c2' : biome.fogColor);
+    const fogColor = new THREE.Color(isWet ? '#4a5763' : isOvercast ? '#9cb0c2' : atm.fogColor);
     this.scene.background = fogColor;
-    this.scene.fog = new THREE.FogExp2(fogColor.getHex(), isWet ? biome.fogDensity * 1.45 : biome.fogDensity);
+    this.scene.fog = new THREE.FogExp2(fogColor.getHex(), isWet ? atm.fogDensity * 1.4 : atm.fogDensity);
 
-    this.rimLight.intensity = 0.65;
-    this.sunLight.color.set(isWet ? '#cbd5e1' : biome.sunColor);
-    this.sunLight.intensity = isWet ? biome.sunIntensity * 0.55 : isOvercast ? biome.sunIntensity * 0.72 : biome.sunIntensity;
-    this.sunLight.position.set(...biome.sunPos);
-    this.hemiLight.color.set(isWet ? '#94a3b8' : biome.hemiSky);
-    this.hemiLight.groundColor.set(biome.hemiGround);
-    this.hemiLight.intensity = isWet ? biome.hemiIntensity * 0.85 : biome.hemiIntensity;
+    this.rimLight.intensity = atm.rimIntensity;
+    this.sunLight.color.set(isWet ? '#cbd5e1' : atm.sunColor);
+    this.sunLight.intensity = isWet ? atm.sunIntensity * 0.55 : isOvercast ? atm.sunIntensity * 0.72 : atm.sunIntensity;
+    this.sunLight.position.set(...atm.sunPos);
+    this.hemiLight.color.set(isWet ? '#94a3b8' : atm.hemiSky);
+    this.hemiLight.groundColor.set(atm.hemiGround);
+    this.hemiLight.intensity = isWet ? atm.hemiIntensity * 0.85 : atm.hemiIntensity;
 
     if (this.builtTrack) {
-      this.builtTrack.skyUniforms.topColor.value.set(isWet ? '#2c3d4f' : isOvercast ? '#63788f' : biome.skyTop);
-      this.builtTrack.skyUniforms.bottomColor.value.set(isWet ? '#647687' : isOvercast ? '#b8cad8' : biome.skyHorizon);
-      this.builtTrack.skyUniforms.sunDir.value.set(...biome.sunPos).normalize();
-      this.builtTrack.skyUniforms.sunColor.value.set(isWet ? '#cbd5e1' : biome.sunColor);
-      this.builtTrack.skyUniforms.cloudOpacity.value = isWet ? 0.25 : isOvercast ? 0.3 : 0.14;
+      this.builtTrack.skyUniforms.topColor.value.set(isWet ? '#2c3d4f' : isOvercast ? '#63788f' : atm.skyTop);
+      this.builtTrack.skyUniforms.bottomColor.value.set(isWet ? '#647687' : isOvercast ? '#b8cad8' : atm.skyHorizon);
+      this.builtTrack.skyUniforms.sunDir.value.set(...atm.sunPos).normalize();
+      this.builtTrack.skyUniforms.sunColor.value.set(isWet ? '#cbd5e1' : atm.sunColor);
+      this.builtTrack.skyUniforms.cloudOpacity.value = isWet ? 0.28 : isOvercast ? 0.34 : atm.cloudOpacity;
+      this.builtTrack.skyUniforms.sunbreak.value = isWet ? 0 : atm.sunbreak;
     }
+    this.updateSkyCanopyEnvironment(atm, isWet);
+    const lowLight = effTod === 'sunset' || effTod === 'sunrise' || effTod === 'evening' || isWet;
+    this.updateHeadlightBeams(lowLight);
+  }
+
+  private updateSkyCanopyEnvironment(atm: TimeOfDayAtmosphere, isWet: boolean): void {
+    const key = `${atm.id}|${atm.skyTop}|${atm.skyHorizon}|${atm.sunColor}|${atm.isNight ? 1 : 0}|${isWet ? 1 : 0}`;
+    if (key === this.lastEnvKey) return;
+    this.lastEnvKey = key;
+
+    const rawTex = createSkyCanopyEnvTexture({
+      skyTop: atm.skyTop,
+      skyHorizon: atm.skyHorizon,
+      sunColor: atm.sunColor,
+      isNight: atm.isNight,
+      isWet,
+      sunPos: atm.sunPos,
+    });
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    pmrem.compileEquirectangularShader();
+    const newEnv = pmrem.fromEquirectangular(rawTex).texture;
+    rawTex.dispose();
+    pmrem.dispose();
+
+    if (this.dynamicEnvTex) {
+      this.dynamicEnvTex.dispose();
+    }
+    this.dynamicEnvTex = newEnv;
+    this.scene.environment = newEnv;
+  }
+
+  private updateHeadlightBeams(on: boolean): void {
+    for (const rig of this.carRigs.values()) {
+      if (rig.headlightBeam) {
+        rig.headlightBeam.visible = on;
+      }
+    }
+  }
+
+  private buildDriftingLeaves(): void {
+    const count = this.config.circuitId === 'singapore' ? 28 : 110;
+    if (!this.leafTex) this.leafTex = createLeafTexture();
+    const geo = new THREE.PlaneGeometry(0.28, 0.28);
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      map: this.leafTex,
+      alphaTest: 0.2,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.9,
+    });
+    const mesh = new THREE.InstancedMesh(geo, mat, count);
+    mesh.frustumCulled = false;
+
+    const pos = new Float32Array(count * 3);
+    const vel = new Float32Array(count * 3);
+    const rot = new Float32Array(count * 3);
+    const palette = [0xd97706, 0xb45309, 0xca8a04, 0x9a3412, 0x4d7c0f, 0x65a30d];
+    const col = new THREE.Color();
+    const anchor = this.cars[0] ?? this.trackData.samples[0];
+    const ax = anchor ? anchor.x : 0;
+    const ay = anchor ? anchor.y : 0;
+    const az = anchor ? anchor.z : 0;
+
+    for (let i = 0; i < count; i++) {
+      const idx = i * 3;
+      pos[idx] = ax + (Math.random() - 0.5) * 90;
+      pos[idx + 1] = ay + 0.4 + Math.random() * 6.5;
+      pos[idx + 2] = az + (Math.random() - 0.5) * 90;
+      vel[idx] = (Math.random() - 0.5) * 1.4;
+      vel[idx + 1] = -0.35 - Math.random() * 0.65;
+      vel[idx + 2] = (Math.random() - 0.5) * 1.4;
+      rot[idx] = Math.random() * Math.PI * 2;
+      rot[idx + 1] = Math.random() * Math.PI * 2;
+      rot[idx + 2] = Math.random() * Math.PI * 2;
+      col.setHex(palette[i % palette.length]);
+      mesh.setColorAt(i, col);
+      this.leafDummy.position.set(pos[idx], pos[idx + 1], pos[idx + 2]);
+      this.leafDummy.rotation.set(rot[idx], rot[idx + 1], rot[idx + 2]);
+      const sc = 0.72 + Math.random() * 0.7;
+      this.leafDummy.scale.set(sc, sc, sc);
+      this.leafDummy.updateMatrix();
+      mesh.setMatrixAt(i, this.leafDummy.matrix);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.computeBoundingSphere();
+
+    this.leafMesh = mesh;
+    this.leafPos = pos;
+    this.leafVel = vel;
+    this.leafRot = rot;
+    this.scene.add(mesh);
   }
 
   private buildRacingLine(): void {
@@ -1748,6 +1971,30 @@ export class RaceEngine {
     }
   }
 
+  public toggleGhost(): void {
+    this.ghostEnabled = !this.ghostEnabled;
+    if (this.ghostRig) {
+      this.ghostRig.root.visible = this.ghostEnabled && Boolean(this.activeGhostLap) && this.gameState !== 'title';
+    }
+    this.pushHud(true);
+  }
+
+  private rebuildGhostRig(): void {
+    if (this.ghostRig) {
+      this.scene.remove(this.ghostRig.root);
+      this.ghostDisposeStyle?.();
+      this.ghostDisposeStyle = null;
+      this.ghostRig.dispose();
+      this.ghostRig = null;
+    }
+    if (!this.activeGhostLap) return;
+    const ghostTeam = TEAMS.find((t) => t.id === this.activeGhostLap?.teamId) ?? TEAMS[0];
+    this.ghostRig = buildF1CarMesh(ghostTeam, 'soft', this.sharedAssets, false, false);
+    this.ghostDisposeStyle = applyGhostHologramStyle(this.ghostRig);
+    this.ghostRig.root.visible = this.ghostEnabled && this.gameState === 'playing';
+    this.scene.add(this.ghostRig.root);
+  }
+
   private buildRain(): void {
     const count = 1100;
     const positions = new Float32Array(count * 3);
@@ -1775,7 +2022,7 @@ export class RaceEngine {
   }
 
   private buildTireSpray(): void {
-    const count = 720;
+    const count = 320;
     const positions = new Float32Array(count * 3);
     const colors = new Float32Array(count * 3);
     this.sprayVel = new Float32Array(count * 3);
@@ -1797,10 +2044,10 @@ export class RaceEngine {
       color: 0xffffff,
       vertexColors: true,
       map: this.sprayTex,
-      size: 4.1,
+      size: 1.95,
       sizeAttenuation: true,
       transparent: true,
-      opacity: 0.52,
+      opacity: 0.22,
       depthWrite: false,
     });
     this.tireSprayPoints = new THREE.Points(geo, mat);
@@ -1809,12 +2056,98 @@ export class RaceEngine {
     this.scene.add(this.tireSprayPoints);
   }
 
+  private buildSparks(): void {
+    const count = 140;
+    const geo = new THREE.BoxGeometry(0.022, 0.022, 0.44);
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.94,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    const mesh = new THREE.InstancedMesh(geo, mat, count);
+    mesh.frustumCulled = false;
+    this.sparkPos = new Float32Array(count * 3);
+    this.sparkVel = new Float32Array(count * 3);
+    this.sparkAge = new Float32Array(count);
+    this.sparkLife = new Float32Array(count);
+    this.sparkFloorY = new Float32Array(count);
+    this.sparkDummy.position.set(0, -100, 0);
+    this.sparkDummy.scale.set(0, 0, 0);
+    this.sparkDummy.updateMatrix();
+    this.sparkColor.setHex(0xffbe55);
+    for (let i = 0; i < count; i++) {
+      this.sparkPos[i * 3 + 1] = -100;
+      this.sparkAge[i] = 10;
+      this.sparkLife[i] = 0.25;
+      mesh.setMatrixAt(i, this.sparkDummy.matrix);
+      mesh.setColorAt(i, this.sparkColor);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    this.sparkMesh = mesh;
+    this.sparkCursor = 0;
+    this.scene.add(mesh);
+  }
+
+  private emitSparkBurst(
+    x: number,
+    y: number,
+    z: number,
+    heading: number,
+    speed: number,
+    count: number,
+    spread = 2.8,
+    upBoost = 1.6
+  ): void {
+    if (!this.sparkMesh || !this.sparkPos || !this.sparkVel || !this.sparkAge || !this.sparkLife || !this.sparkFloorY) {
+      return;
+    }
+    const maxCount = this.sparkAge.length;
+    const sinH = Math.sin(heading);
+    const cosH = Math.cos(heading);
+    const rightX = -cosH;
+    const rightZ = sinH;
+    const baseBack = Math.max(8, speed * 0.34);
+
+    for (let k = 0; k < count; k++) {
+      const i = this.sparkCursor % maxCount;
+      this.sparkCursor += 1;
+      const idx = i * 3;
+      const latJitter = (Math.random() - 0.5) * 0.36;
+      this.sparkPos[idx] = x + rightX * latJitter;
+      this.sparkPos[idx + 1] = y + 0.05 + Math.random() * 0.06;
+      this.sparkPos[idx + 2] = z + rightZ * latJitter;
+
+      const back = baseBack * (0.65 + Math.random() * 0.7);
+      const lat = (Math.random() - 0.5) * spread;
+      this.sparkVel[idx] = -sinH * back + rightX * lat;
+      this.sparkVel[idx + 1] = upBoost * (0.45 + Math.random() * 1.15);
+      this.sparkVel[idx + 2] = -cosH * back + rightZ * lat;
+
+      this.sparkAge[i] = 0;
+      this.sparkLife[i] = 0.16 + Math.random() * 0.24;
+      this.sparkFloorY[i] = y;
+
+      // Titanium sparks transition hot white-gold to glowing amber-orange
+      const hot = Math.random();
+      if (hot > 0.6) this.sparkColor.setHex(0xfff4cc);
+      else if (hot > 0.25) this.sparkColor.setHex(0xffb833);
+      else this.sparkColor.setHex(0xff6b1a);
+      this.sparkMesh.setColorAt(i, this.sparkColor);
+    }
+    if (this.sparkMesh.instanceColor) this.sparkMesh.instanceColor.needsUpdate = true;
+  }
+
   private buildNightFloodlights(): void {
     const group = new THREE.Group();
     const samples = this.trackData.samples;
     const n = samples.length;
-    const step = Math.max(12, Math.floor(n / 18));
-    const theme = this.config.story?.neonTheme ?? 'jeddah';
+    const isSingapore = this.trackData.circuit.id === 'singapore';
+    const step = Math.max(14, Math.floor(n / 18));
+    const theme = this.config.story?.neonTheme ?? (isSingapore ? 'singapore' : 'jeddah');
     const accentHex =
       theme === 'vegas'
         ? 0xf472b6
@@ -1826,61 +2159,88 @@ export class RaceEngine {
               ? 0xfbbf24
               : 0x00e5ff;
 
-    const halfTrack = this.trackData.circuit.trackWidth * 0.5 + 3.2;
-    const poleGeo = new THREE.CylinderGeometry(0.18, 0.24, 11.5, 6);
-    const poleMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.6, metalness: 0.5 });
-    const headGeo = new THREE.BoxGeometry(3.2, 0.65, 1.0);
-    const headMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
-    const neonGeo = new THREE.BoxGeometry(0.18, 0.24, 16);
-    const neonMat = new THREE.MeshBasicMaterial({ color: accentHex });
-
-    // Dedicated glowing stadium spotlight right over the starting grid
+    // Gentle balanced overhead stadium PointLights (capped to 3 total so PBR shaders stay fast & vivid!)
     const gridSample = samples[0];
     if (gridSample) {
-      const gridLight = new THREE.PointLight(0xffffff, 72, 95, 1.25);
-      gridLight.position.set(gridSample.x, gridSample.y + 13, gridSample.z);
+      const gridLight = new THREE.PointLight(0xffffff, 24, 90, 1.35);
+      gridLight.position.set(gridSample.x, gridSample.y + 15, gridSample.z);
       group.add(gridLight);
-      const gridNeon = new THREE.PointLight(accentHex, 48, 68, 1.3);
-      gridNeon.position.set(gridSample.x, gridSample.y + 5, gridSample.z);
-      group.add(gridNeon);
+    }
+    const midA = samples[Math.floor(n * 0.33)];
+    const midB = samples[Math.floor(n * 0.67)];
+    if (midA) {
+      const plA = new THREE.PointLight(accentHex, 18, 95, 1.35);
+      plA.position.set(midA.x, midA.y + 14, midA.z);
+      group.add(plA);
+    }
+    if (midB) {
+      const plB = new THREE.PointLight(0xf8fafc, 18, 95, 1.35);
+      plB.position.set(midB.x, midB.y + 14, midB.z);
+      group.add(plB);
     }
 
-    const barrierNeonDist = this.trackData.circuit.trackWidth * 0.5 + this.trackData.circuit.runoffWidth + 0.42;
-    let lightCount = 0;
-    for (let i = 0; i < n; i += step) {
-      const s = samples[i];
-      const side = (Math.floor(i / step) % 2 === 0 ? 1 : -1);
-      const px = s.x + s.rx * halfTrack * side;
-      const pz = s.z + s.rz * halfTrack * side;
+    // Singapore already builds its own bespoke instanced floodlight gantries & LED trims
+    if (!isSingapore) {
+      const halfTrack = this.trackData.circuit.trackWidth * 0.5 + 3.2;
+      const barrierNeonDist = this.trackData.circuit.trackWidth * 0.5 + this.trackData.circuit.runoffWidth + 0.42;
+      const count = Math.ceil(n / step);
+      const dummy = new THREE.Object3D();
 
-      const pole = new THREE.Mesh(poleGeo, poleMat);
-      pole.position.set(px, s.y + 5.75, pz);
-      group.add(pole);
+      const poles = new THREE.InstancedMesh(
+        new THREE.CylinderGeometry(0.18, 0.24, 11.5, 6),
+        new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.6, metalness: 0.5 }),
+        count
+      );
+      const heads = new THREE.InstancedMesh(
+        new THREE.BoxGeometry(3.2, 0.65, 1.0),
+        new THREE.MeshBasicMaterial({ color: 0xf8fafc }),
+        count
+      );
+      const strips = new THREE.InstancedMesh(
+        new THREE.BoxGeometry(0.18, 0.24, 16),
+        new THREE.MeshBasicMaterial({ color: accentHex }),
+        count * 2
+      );
 
-      const head = new THREE.Mesh(headGeo, headMat);
-      head.position.set(px - s.rx * 1.1 * side, s.y + 11.5, pz - s.rz * 1.1 * side);
-      head.rotation.y = s.heading;
-      group.add(head);
+      let idx = 0;
+      let sIdx = 0;
+      for (let i = 0; i < n && idx < count; i += step) {
+        const s = samples[i];
+        const side = Math.floor(i / step) % 2 === 0 ? 1 : -1;
+        const px = s.x + s.rx * halfTrack * side;
+        const pz = s.z + s.rz * halfTrack * side;
 
-      // Glowing neon barrier strip mounted flush along both outer barriers for Jeddah / Vegas / Abu Dhabi
-      for (const sSide of [-1, 1]) {
-        const neonStrip = new THREE.Mesh(neonGeo, neonMat);
-        neonStrip.position.set(
-          s.x + s.rx * barrierNeonDist * sSide,
-          s.y + 1.08,
-          s.z + s.rz * barrierNeonDist * sSide
-        );
-        neonStrip.rotation.y = s.heading;
-        group.add(neonStrip);
+        dummy.rotation.set(0, 0, 0);
+        dummy.position.set(px, s.y + 5.75, pz);
+        dummy.updateMatrix();
+        poles.setMatrixAt(idx, dummy.matrix);
+
+        dummy.rotation.set(0, s.heading, 0);
+        dummy.position.set(px - s.rx * 1.1 * side, s.y + 11.5, pz - s.rz * 1.1 * side);
+        dummy.updateMatrix();
+        heads.setMatrixAt(idx, dummy.matrix);
+
+        for (const sSide of [-1, 1]) {
+          dummy.position.set(
+            s.x + s.rx * barrierNeonDist * sSide,
+            s.y + 1.08,
+            s.z + s.rz * barrierNeonDist * sSide
+          );
+          dummy.updateMatrix();
+          strips.setMatrixAt(sIdx++, dummy.matrix);
+        }
+        idx++;
       }
-
-      // Pool 6 crisp overhead stadium PointLights so asphalt & carbon cars gleam brightly
-      if (lightCount < 6 && i > 0 && i % (step * 3) === 0) {
-        const pl = new THREE.PointLight(lightCount % 2 === 0 ? 0xf8fafc : accentHex, 52, 85, 1.3);
-        pl.position.set(s.x, s.y + 12, s.z);
-        group.add(pl);
-        lightCount += 1;
-      }
+      poles.count = idx;
+      heads.count = idx;
+      strips.count = sIdx;
+      poles.instanceMatrix.needsUpdate = true;
+      heads.instanceMatrix.needsUpdate = true;
+      strips.instanceMatrix.needsUpdate = true;
+      poles.computeBoundingSphere();
+      heads.computeBoundingSphere();
+      strips.computeBoundingSphere();
+      group.add(poles, heads, strips);
     }
 
     this.nightLightsGroup = group;
@@ -2002,7 +2362,7 @@ export class RaceEngine {
       });
       this.cars.push(car);
 
-      const rig = buildF1CarMesh(team, car.compound, this.sharedAssets, !this.isSoftwareGl && isPlayer);
+      const rig = buildF1CarMesh(team, car.compound, this.sharedAssets, !this.isSoftwareGl && isPlayer, isPlayer);
       this.carRigs.set(car.id, rig);
       this.scene.add(rig.root);
 
@@ -2047,11 +2407,32 @@ export class RaceEngine {
     const targetFlap = car.drsActive ? 0.14 : -0.3;
     rig.drsFlap.rotation.x += (targetFlap - rig.drsFlap.rotation.x) * Math.min(1, dt * 14);
 
+    // Interactive cockpit steering wheel rotation & 7-LED RPM shift light bar!
+    if (rig.steeringWheelGroup) {
+      rig.steeringWheelGroup.rotation.z = car.steerAngle * 2.1;
+    }
+    if (rig.shiftLedMats && rig.shiftLedMats.length === 7) {
+      const litCount = Math.round(Math.max(0, Math.min(1, (car.rpm - 0.5) / 0.45)) * 7);
+      const flash = car.rpm > 0.94 && Math.floor(performance.now() / 65) % 2 === 0;
+      for (let i = 0; i < 7; i++) {
+        const active = flash || i < litCount;
+        const baseHex = i < 2 ? 0x22c55e : i < 5 ? 0xef4444 : 0x38bdf8;
+        rig.shiftLedMats[i].color.setHex(active ? baseHex : 0x161b26);
+      }
+    }
+    // Glowing heated carbon-ceramic brake discs under heavy braking!
+    if (rig.brakeGlowMat) {
+      const brakeLoad = car.isLockingUp ? 1.0 : Math.max(0, Math.min(1, (this.exhaustState.get(car.id)?.throttle ?? 0) < 0.1 && car.speed > 24 ? 0.45 : 0));
+      const targetGlow = car.isLockingUp ? 1.0 : this.config.mode === 'race' && car.isPlayer && (this.keys.has('ArrowDown') || this.keys.has('KeyS') || this.touchInput.brake > 0.2) && car.speed > 18 ? Math.max(0.55, this.touchInput.brake) : brakeLoad * 0.35;
+      rig.brakeGlowMat.emissiveIntensity += (targetGlow * 3.8 - rig.brakeGlowMat.emissiveIntensity) * Math.min(1, dt * 10);
+      rig.brakeGlowMat.opacity = Math.min(0.88, rig.brakeGlowMat.emissiveIntensity * 0.24);
+    }
+
     // Hide rival cars on the Main Menu so the sunset close-up stays a clean solo movie-poster hero shot
     rig.root.visible = this.gameState !== 'title' || car.isPlayer;
 
     // Rain / ERS / cinematic menu glowing crimson taillight
-    const isWet = this.config.weather === 'wet';
+    const isWet = this.config.weather === 'wet' || this.currentWetness >= 0.3;
     let tailGlowIntensity = 0.25;
     if (this.gameState === 'title' && car.isPlayer) {
       rig.rainLightMat.emissiveIntensity = 8.0;
@@ -2257,6 +2638,10 @@ export class RaceEngine {
       this.toggleMute();
       return;
     }
+    if (code === 'KeyG' && this.gameState === 'playing') {
+      this.toggleGhost();
+      return;
+    }
     if (code === 'KeyR' && this.gameState === 'playing') {
       this.resetPlayerToTrack();
       return;
@@ -2329,73 +2714,138 @@ export class RaceEngine {
       this.audio.updateTelemetry(0, 0, 0, false, false);
     }
 
-    // Dynamic overcast sky drift, rain squalls & sudden sunbreaks during wet races!
+    // Dynamic mid-race weather progression + storm-front breathing
+    const isDynamicRace = this.config.mode !== 'timetrial' && Boolean(this.config.dynamicWeather) && this.weatherTimeline.length > 0;
     const isWetMode = this.config.weather === 'wet';
     const isOvercastMode = this.config.weather === 'overcast';
-    if (this.gameState !== 'photo' && (isWetMode || isOvercastMode)) {
+    const biome = this.trackData.circuit.biome;
+    const effTod = resolveEffectiveTimeOfDay(this.config.timeOfDay, biome.isNight, this.config.story?.atmosphere);
+    const atm = getTimeOfDayAtmosphere(effTod, biome);
+    const isNightTrack = atm.isNight;
+
+    if (this.gameState !== 'photo' && isDynamicRace && this.gameState === 'playing') {
+      this.weatherTime += dt;
+      const leaderProgress = this.cars.reduce((m, c) => Math.max(m, c.maxProgress), 0);
+      const raceProg = Math.max(0, Math.min(1, leaderProgress / Math.max(1, this.config.laps)));
+      const dyn = evaluateDynamicWeather(this.weatherTimeline, raceProg);
+      this.currentWetness += (dyn.wetness - this.currentWetness) * Math.min(1, dt * 0.55);
+      this.currentCloudCover += (dyn.cloudCover - this.currentCloudCover) * Math.min(1, dt * 0.45);
+      this.rainIntensity += (dyn.rainIntensity - this.rainIntensity) * Math.min(1, dt * 0.55);
+      this.currentWeatherLabel = dyn.weatherLabel;
+      this.currentForecastLabel = dyn.forecastLabel;
+      this.sunbreakLevel = Math.max(0, (1 - this.currentCloudCover) * 0.45);
+
+      if (this.builtTrack) {
+        this.builtTrack.skyUniforms.time.value = this.weatherTime;
+        this.builtTrack.skyUniforms.cloudOpacity.value = Math.max(atm.cloudOpacity, this.currentCloudCover * 0.72);
+        this.builtTrack.skyUniforms.sunbreak.value = isNightTrack ? 0 : this.sunbreakLevel;
+        if (!isNightTrack) {
+          this.builtTrack.skyUniforms.topColor.value
+            .set(atm.skyTop)
+            .lerp(_cOvercastTop, this.currentCloudCover * 0.85);
+          this.builtTrack.skyUniforms.bottomColor.value
+            .set(atm.skyHorizon)
+            .lerp(_cOvercastHoriz, this.currentCloudCover * 0.8);
+          this.builtTrack.skyUniforms.sunColor.value
+            .set(atm.sunColor)
+            .lerp(_cOvercastSun, this.currentCloudCover * 0.7);
+        }
+        // Smoothly darken & gloss asphalt as rain wets the racing surface
+        if (this.builtTrack.roadMat) {
+          const rm = this.builtTrack.roadMat;
+          rm.roughness = 0.94 - this.currentWetness * 0.58;
+          rm.metalness = 0.04 + this.currentWetness * 0.24;
+          if ('clearcoat' in rm) {
+            (rm as THREE.MeshPhysicalMaterial).clearcoat = this.currentWetness * 0.9;
+          }
+        }
+      }
+      if (!isNightTrack) {
+        this.sunLight.intensity = atm.sunIntensity * (1.0 - this.currentCloudCover * 0.52);
+        this.sunLight.color
+          .set(atm.sunColor)
+          .lerp(_cOvercastSun, this.currentCloudCover * 0.65);
+        this.hemiLight.intensity = atm.hemiIntensity * (1.0 - this.currentCloudCover * 0.16);
+        if (this.scene.fog && (this.scene.fog as THREE.FogExp2).isFogExp2) {
+          const fog = this.scene.fog as THREE.FogExp2;
+          fog.color.set(atm.fogColor).lerp(_cFogWet, this.currentWetness * 0.8);
+          fog.density = atm.fogDensity * (1.0 + this.currentWetness * 0.58);
+        }
+      }
+    } else if (this.gameState !== 'photo' && (isWetMode || isOvercastMode)) {
       this.weatherTime += dt;
       if (isWetMode) {
-        // Dramatic storm-front breathing: dense downpour alternating with brief golden sunbreaks
         const squall = 0.5 + 0.5 * Math.sin(this.weatherTime * 0.14);
         const sunWave = Math.max(0, Math.sin(this.weatherTime * 0.095 - 1.1));
         this.sunbreakLevel = sunWave * sunWave * 0.78;
         this.rainIntensity = Math.max(0.45, Math.min(1.0, 0.78 + squall * 0.24 - this.sunbreakLevel * 0.42));
+        this.currentWetness = 0.92;
+        this.currentWeatherLabel = 'Heavy Rain';
+        this.currentForecastLabel = 'Wet track';
 
-        const biome = this.trackData.circuit.biome;
-        const isNightStory = this.config.story?.atmosphere === 'night';
         if (this.builtTrack) {
           this.builtTrack.skyUniforms.time.value = this.weatherTime;
-          this.builtTrack.skyUniforms.sunbreak.value = isNightStory ? 0 : this.sunbreakLevel;
-          if (!isNightStory) {
+          this.builtTrack.skyUniforms.sunbreak.value = isNightTrack ? 0 : this.sunbreakLevel;
+          if (!isNightTrack) {
             this.builtTrack.skyUniforms.cloudOpacity.value = 0.64 - this.sunbreakLevel * 0.24;
             this.builtTrack.skyUniforms.sunColor.value
               .set('#cbd5e1')
-              .lerp(new THREE.Color('#fde68a'), this.sunbreakLevel * 0.68);
+              .lerp(_cSunbreak, this.sunbreakLevel * 0.68);
           }
         }
-        if (!isNightStory) {
-          this.sunLight.intensity = biome.sunIntensity * (0.42 + this.sunbreakLevel * 0.62);
+        if (!isNightTrack) {
+          this.sunLight.intensity = atm.sunIntensity * (0.42 + this.sunbreakLevel * 0.62);
           this.sunLight.color
             .set('#cbd5e1')
-            .lerp(new THREE.Color('#ffefc2'), this.sunbreakLevel * 0.65);
-          this.hemiLight.intensity = biome.hemiIntensity * (0.78 + this.sunbreakLevel * 0.26);
+            .lerp(_cSunbreakLight, this.sunbreakLevel * 0.65);
+          this.hemiLight.intensity = atm.hemiIntensity * (0.78 + this.sunbreakLevel * 0.26);
           if (this.scene.fog && (this.scene.fog as THREE.FogExp2).isFogExp2) {
             (this.scene.fog as THREE.FogExp2).density =
-              biome.fogDensity * (1.72 - this.sunbreakLevel * 0.48);
+              atm.fogDensity * (1.72 - this.sunbreakLevel * 0.48);
           }
         }
       } else if (this.builtTrack) {
         this.rainIntensity = 0;
+        this.currentWetness = 0.1;
         this.sunbreakLevel = 0;
+        this.currentWeatherLabel = 'Overcast';
+        this.currentForecastLabel = 'Steady';
         this.builtTrack.skyUniforms.time.value = this.weatherTime;
         this.builtTrack.skyUniforms.sunbreak.value = 0;
       }
     } else {
       this.rainIntensity = 0;
+      this.currentWetness = 0;
       this.sunbreakLevel = 0;
+      this.currentWeatherLabel = isNightTrack ? 'Night · Clear' : 'Clear';
+      this.currentForecastLabel = 'Steady';
     }
 
-    // Update rain streaks & thick volumetric tire spray / lockup smoke plumes (frozen during Photo Mode!)
+    // Update rain streaks & thick volumetric tire spray (visible whenever rainIntensity > 0.04!)
     if (this.rainPoints && this.gameState !== 'photo') {
-      const posAttr = this.rainPoints.geometry.attributes.position as THREE.BufferAttribute;
-      const arr = posAttr.array as Float32Array;
-      const fallSpeed = 32 + this.rainIntensity * 22;
-      const playerCar = this.cars.find((c) => c.isPlayer);
-      const windX = playerCar ? -Math.sin(playerCar.heading) * 6 * this.rainIntensity : -2.5;
-      const windZ = playerCar ? -Math.cos(playerCar.heading) * 6 * this.rainIntensity : 0;
-      for (let i = 0; i < arr.length; i += 3) {
-        arr[i] += windX * dt;
-        arr[i + 1] -= dt * fallSpeed;
-        arr[i + 2] += windZ * dt;
-        if (arr[i + 1] < 0) {
-          arr[i] = (Math.random() - 0.5) * 96;
-          arr[i + 1] = 36 + Math.random() * 8;
-          arr[i + 2] = (Math.random() - 0.5) * 96;
+      const showRain = this.rainIntensity > 0.04;
+      this.rainPoints.visible = showRain;
+      if (showRain) {
+        const posAttr = this.rainPoints.geometry.attributes.position as THREE.BufferAttribute;
+        const arr = posAttr.array as Float32Array;
+        const fallSpeed = 32 + this.rainIntensity * 22;
+        const playerCar = this.cars.find((c) => c.isPlayer);
+        const windX = playerCar ? -Math.sin(playerCar.heading) * 6 * this.rainIntensity : -2.5;
+        const windZ = playerCar ? -Math.cos(playerCar.heading) * 6 * this.rainIntensity : 0;
+        for (let i = 0; i < arr.length; i += 3) {
+          arr[i] += windX * dt;
+          arr[i + 1] -= dt * fallSpeed;
+          arr[i + 2] += windZ * dt;
+          if (arr[i + 1] < 0) {
+            arr[i] = (Math.random() - 0.5) * 96;
+            arr[i + 1] = 36 + Math.random() * 8;
+            arr[i + 2] = (Math.random() - 0.5) * 96;
+          }
         }
+        posAttr.needsUpdate = true;
+        (this.rainPoints.material as THREE.PointsMaterial).opacity = Math.min(0.75, this.rainIntensity * 0.65);
+        this.rainPoints.position.set(this.camera.position.x, 0, this.camera.position.z);
       }
-      posAttr.needsUpdate = true;
-      (this.rainPoints.material as THREE.PointsMaterial).opacity = 0.25 + this.rainIntensity * 0.48;
-      this.rainPoints.position.set(this.camera.position.x, 0, this.camera.position.z);
     }
 
     if (
@@ -2414,9 +2864,15 @@ export class RaceEngine {
       const lives = this.sprayLife;
       const count = arr.length / 3;
 
+      const playerCarRef = this.cars.find((c) => c.isPlayer);
+      const pxRef = playerCarRef ? playerCarRef.x : 0;
+      const pzRef = playerCarRef ? playerCarRef.z : 0;
+      let anyActive = false;
+
       // Advance existing spray plumes (billow upward, widen & linger in wet air)
       for (let i = 0; i < count; i++) {
         if (ages[i] < lives[i]) {
+          anyActive = true;
           ages[i] += dt;
           const idx = i * 3;
           arr[idx] += vel[idx] * dt;
@@ -2424,13 +2880,14 @@ export class RaceEngine {
           arr[idx + 2] += vel[idx + 2] * dt;
           vel[idx] *= 1 - dt * 1.8;
           vel[idx + 2] *= 1 - dt * 1.8;
-          vel[idx + 1] = Math.max(0.4, vel[idx + 1] - dt * 1.4);
-          if (ages[i] >= lives[i] || arr[idx + 1] > 5.8) {
+          vel[idx + 1] = Math.max(0.25, vel[idx + 1] - dt * 1.4);
+          if (ages[i] >= lives[i] || arr[idx + 1] > 2.6) {
             arr[idx + 1] = -80;
           }
         }
       }
 
+      let emitted = false;
       const emitPuff = (
         px: number,
         py: number,
@@ -2443,6 +2900,8 @@ export class RaceEngine {
         g: number,
         b: number
       ) => {
+        emitted = true;
+        anyActive = true;
         const i = this.sprayCursor % count;
         const idx = i * 3;
         arr[idx] = px;
@@ -2459,29 +2918,33 @@ export class RaceEngine {
         this.sprayCursor += 1;
       };
 
-      // Emit dense rooster-tail mist behind rear wheels & center diffuser + thick lockup smoke!
-      const rainScale = 0.65 + this.rainIntensity * 0.6;
+      // Subtle, low-lying rooster-tail mist behind rear wheels & light lockup smoke
+      const isWetSpray = this.rainIntensity > 0.04;
       for (const car of this.cars) {
-        if (car.speed < 10) continue;
+        if (car.speed < 14) continue;
+        // Skip distant cars (> 110m from player) so GPU/CPU never waste work on offscreen mist
+        if (!car.isPlayer) {
+          const dx = car.x - pxRef;
+          const dz = car.z - pzRef;
+          if (dx * dx + dz * dz > 12100) continue;
+        }
         const sinH = Math.sin(car.heading);
         const cosH = Math.cos(car.heading);
         const rightX = -cosH;
         const rightZ = sinH;
-        const speedNorm = Math.min(1, car.speed / 82);
-        const puffs = Math.max(1, Math.round((1 + speedNorm * 2.5) * rainScale));
-        for (let p = 0; p < puffs; p++) {
-          const isCenter = p === 0;
-          const wheelSide = isCenter ? (Math.random() - 0.5) * 0.7 : p % 2 === 0 ? -0.92 : 0.92;
-          const backDist = isCenter ? 2.55 + Math.random() * 0.8 : 2.15 + Math.random() * 0.9;
-          const px = car.x - sinH * backDist + rightX * wheelSide + (Math.random() - 0.5) * 0.45;
-          const py = car.y + (isCenter ? 0.52 : 0.28) + Math.random() * 0.55;
-          const pz = car.z - cosH * backDist + rightZ * wheelSide + (Math.random() - 0.5) * 0.45;
-          const driftOut = wheelSide * (0.9 + Math.random() * 1.1);
-          const vx = rightX * driftOut - sinH * (speedNorm * 3.2) + (Math.random() - 0.5) * 0.8;
-          const vy = 1.6 + speedNorm * 1.9 + Math.random() * 0.85;
-          const vz = rightZ * driftOut - cosH * (speedNorm * 3.2) + (Math.random() - 0.5) * 0.8;
-          // Center mist catches glowing crimson tint from flashing rain light!
-          const redGlow = isCenter && Math.sin(performance.now() * 0.02 + car.trackIdx * 0.7) > -0.1;
+        if (isWetSpray && (car.isPlayer || Math.random() < 0.55)) {
+          const speedNorm = Math.min(1, car.speed / 85);
+          const wheelSide = Math.random() < 0.34 ? (Math.random() - 0.5) * 0.5 : Math.random() < 0.5 ? -0.88 : 0.88;
+          const isCenter = Math.abs(wheelSide) < 0.35;
+          const backDist = 2.1 + Math.random() * 0.65;
+          const px = car.x - sinH * backDist + rightX * wheelSide + (Math.random() - 0.5) * 0.25;
+          const py = car.y + (isCenter ? 0.38 : 0.22) + Math.random() * 0.25;
+          const pz = car.z - cosH * backDist + rightZ * wheelSide + (Math.random() - 0.5) * 0.25;
+          const driftOut = wheelSide * (0.55 + Math.random() * 0.55);
+          const vx = rightX * driftOut - sinH * (speedNorm * 2.0) + (Math.random() - 0.5) * 0.4;
+          const vy = 0.65 + speedNorm * 0.75 + Math.random() * 0.3;
+          const vz = rightZ * driftOut - cosH * (speedNorm * 2.0) + (Math.random() - 0.5) * 0.4;
+          const redGlow = isCenter && Math.sin(now * 0.02 + car.trackIdx * 0.7) > 0.1;
           emitPuff(
             px,
             py,
@@ -2489,34 +2952,186 @@ export class RaceEngine {
             vx,
             vy,
             vz,
-            0.55 + speedNorm * 0.72 + Math.random() * 0.35,
-            redGlow ? 1.0 : 0.82,
-            redGlow ? 0.58 : 0.88,
-            redGlow ? 0.56 : 0.96
+            0.28 + speedNorm * 0.36 + Math.random() * 0.12,
+            redGlow ? 0.96 : 0.82,
+            redGlow ? 0.62 : 0.88,
+            redGlow ? 0.6 : 0.96
           );
         }
-        // Extra thick bright white smoke/spray bursts from front tires during lockup!
-        if (car.isLockingUp) {
-          for (const side of [-0.9, 0.9]) {
-            emitPuff(
-              car.x + sinH * 1.25 + rightX * side,
-              car.y + 0.22 + Math.random() * 0.25,
-              car.z + cosH * 1.25 + rightZ * side,
-              rightX * side * 1.6 + (Math.random() - 0.5),
-              2.2 + Math.random() * 0.8,
-              rightZ * side * 1.6 + (Math.random() - 0.5),
-              0.7 + Math.random() * 0.35,
-              0.98,
-              0.98,
-              1.0
+        // Subtle front-tire smoke puffs during hard lockup
+        if (car.isLockingUp && Math.random() < 0.6) {
+          const side = Math.random() < 0.5 ? -0.9 : 0.9;
+          emitPuff(
+            car.x + sinH * 1.25 + rightX * side,
+            car.y + 0.18 + Math.random() * 0.15,
+            car.z + cosH * 1.25 + rightZ * side,
+            rightX * side * 1.1 + (Math.random() - 0.5) * 0.4,
+            1.1 + Math.random() * 0.45,
+            rightZ * side * 1.1 + (Math.random() - 0.5) * 0.4,
+            0.36 + Math.random() * 0.18,
+            0.96,
+            0.96,
+            0.98
+          );
+        }
+      }
+      this.tireSprayPoints.visible = anyActive;
+      if (anyActive) {
+        posAttr.needsUpdate = true;
+        if (emitted) colAttr.needsUpdate = true;
+        (this.tireSprayPoints.material as THREE.PointsMaterial).opacity =
+          0.1 + this.rainIntensity * 0.16;
+      }
+    }
+
+    if (
+      this.sparkMesh &&
+      this.sparkPos &&
+      this.sparkVel &&
+      this.sparkAge &&
+      this.sparkLife &&
+      this.sparkFloorY
+    ) {
+      if (this.gameState === 'playing') {
+        const count = this.sparkAge.length;
+        const drag = Math.max(0, 1 - dt * 1.4);
+        for (const car of this.cars) {
+          const absSpd = Math.abs(car.speed);
+          if (car.onKerb && absSpd > 30 && Math.random() < dt * 26) {
+            const sinH = Math.sin(car.heading);
+            const cosH = Math.cos(car.heading);
+            this.emitSparkBurst(
+              car.x - sinH * 0.95,
+              car.y + 0.04,
+              car.z - cosH * 0.95,
+              car.heading,
+              absSpd,
+              2,
+              2.6,
+              1.4
+            );
+          } else if (absSpd > 68 && Math.random() < dt * 16) {
+            const sinH = Math.sin(car.heading);
+            const cosH = Math.cos(car.heading);
+            this.emitSparkBurst(
+              car.x - sinH * 1.15,
+              car.y + 0.03,
+              car.z - cosH * 1.15,
+              car.heading,
+              absSpd,
+              1,
+              1.8,
+              1.1
             );
           }
         }
+        let dirty = false;
+        for (let i = 0; i < count; i++) {
+          if (this.sparkAge[i] < this.sparkLife[i]) {
+            dirty = true;
+            this.sparkAge[i] += dt;
+            const idx = i * 3;
+            if (this.sparkAge[i] >= this.sparkLife[i]) {
+              this.sparkDummy.position.set(0, -100, 0);
+              this.sparkDummy.scale.set(0, 0, 0);
+              this.sparkDummy.updateMatrix();
+              this.sparkMesh.setMatrixAt(i, this.sparkDummy.matrix);
+              continue;
+            }
+            this.sparkVel[idx] *= drag;
+            this.sparkVel[idx + 2] *= drag;
+            this.sparkVel[idx + 1] -= 18.5 * dt;
+            this.sparkPos[idx] += this.sparkVel[idx] * dt;
+            this.sparkPos[idx + 1] += this.sparkVel[idx + 1] * dt;
+            this.sparkPos[idx + 2] += this.sparkVel[idx + 2] * dt;
+            const fy = this.sparkFloorY[i] + 0.02;
+            if (this.sparkPos[idx + 1] < fy) {
+              this.sparkPos[idx + 1] = fy;
+              this.sparkVel[idx + 1] = Math.abs(this.sparkVel[idx + 1]) * 0.42;
+            }
+            const tRem = Math.max(0.01, 1 - this.sparkAge[i] / this.sparkLife[i]);
+            const vx = this.sparkVel[idx];
+            const vy = this.sparkVel[idx + 1];
+            const vz = this.sparkVel[idx + 2];
+            const vLen = Math.hypot(vx, vy, vz);
+            this.sparkDummy.position.set(this.sparkPos[idx], this.sparkPos[idx + 1], this.sparkPos[idx + 2]);
+            if (vLen > 0.05) {
+              this.sparkDummy.lookAt(
+                this.sparkPos[idx] + vx,
+                this.sparkPos[idx + 1] + vy,
+                this.sparkPos[idx + 2] + vz
+              );
+            }
+            this.sparkDummy.scale.set(0.85 * tRem, 0.85 * tRem, Math.min(2.6, 0.65 + vLen * 0.06) * tRem);
+            this.sparkDummy.updateMatrix();
+            this.sparkMesh.setMatrixAt(i, this.sparkDummy.matrix);
+          }
+        }
+        if (dirty) this.sparkMesh.instanceMatrix.needsUpdate = true;
+        this.sparkMesh.visible = true;
+      } else {
+        this.sparkMesh.visible = false;
       }
-      posAttr.needsUpdate = true;
-      colAttr.needsUpdate = true;
-      (this.tireSprayPoints.material as THREE.PointsMaterial).opacity =
-        0.34 + this.rainIntensity * 0.28;
+    }
+
+    // Swirling trackside autumn & forest leaves kicked up in the player's slipstream wake
+    if (this.leafMesh && this.leafPos && this.leafVel && this.leafRot && this.gameState !== 'title') {
+      const playerRef = this.cars.find((c) => c.isPlayer);
+      const px = playerRef ? playerRef.x : 0;
+      const py = playerRef ? playerRef.y : 0;
+      const pz = playerRef ? playerRef.z : 0;
+      const pSpd = playerRef ? Math.abs(playerRef.speed) : 0;
+      const pSin = playerRef ? Math.sin(playerRef.heading) : 0;
+      const pCos = playerRef ? Math.cos(playerRef.heading) : 1;
+      const count = this.leafMesh.count;
+      const pos = this.leafPos;
+      const vel = this.leafVel;
+      const rot = this.leafRot;
+      const timeSec = now * 0.001;
+      for (let i = 0; i < count; i++) {
+        const idx = i * 3;
+        const dx = pos[idx] - px;
+        const dz = pos[idx + 2] - pz;
+        const distSq = dx * dx + dz * dz;
+        if (pSpd > 14 && distSq < 68) {
+          const kick = (1 - distSq / 68) * Math.min(1.6, pSpd / 45) * dt;
+          vel[idx] += (dx * 1.4 - pSin * 4.5) * kick * 3.8;
+          vel[idx + 1] += (3.8 + Math.random() * 2.4) * kick * 3.0;
+          vel[idx + 2] += (dz * 1.4 - pCos * 4.5) * kick * 3.8;
+        }
+        pos[idx] += (vel[idx] + Math.sin(timeSec * 1.4 + i) * 0.85) * dt;
+        pos[idx + 1] += vel[idx + 1] * dt;
+        pos[idx + 2] += (vel[idx + 2] + Math.cos(timeSec * 1.1 + i * 0.7) * 0.85) * dt;
+        vel[idx] *= 1 - dt * 0.9;
+        vel[idx + 2] *= 1 - dt * 0.9;
+        vel[idx + 1] += (-0.52 - vel[idx + 1]) * dt * 1.3;
+        rot[idx] += (1.2 + (i % 5) * 0.25) * dt;
+        rot[idx + 1] += (1.6 + (i % 3) * 0.3) * dt;
+        rot[idx + 2] += (0.85 + (i % 4) * 0.2) * dt;
+
+        if (
+          Math.abs(pos[idx] - px) > 48 ||
+          Math.abs(pos[idx + 2] - pz) > 48 ||
+          pos[idx + 1] < py + 0.08
+        ) {
+          pos[idx] = px + (Math.random() - 0.5) * 86;
+          pos[idx + 1] = py + 2.8 + Math.random() * 6.2;
+          pos[idx + 2] = pz + (Math.random() - 0.5) * 86;
+          vel[idx] = (Math.random() - 0.5) * 1.4;
+          vel[idx + 1] = -0.35 - Math.random() * 0.65;
+          vel[idx + 2] = (Math.random() - 0.5) * 1.4;
+        }
+        this.leafDummy.position.set(pos[idx], pos[idx + 1], pos[idx + 2]);
+        this.leafDummy.rotation.set(rot[idx], rot[idx + 1], rot[idx + 2]);
+        const sc = 0.78 + (i % 5) * 0.14;
+        this.leafDummy.scale.set(sc, sc, sc);
+        this.leafDummy.updateMatrix();
+        this.leafMesh.setMatrixAt(i, this.leafDummy.matrix);
+      }
+      this.leafMesh.instanceMatrix.needsUpdate = true;
+      this.leafMesh.visible = true;
+    } else if (this.leafMesh) {
+      this.leafMesh.visible = false;
     }
 
     if (this.gameState === 'photo') {
@@ -2679,11 +3294,13 @@ export class RaceEngine {
         }
         const slipstream = racing ? this.computeSlipstream(car) : 0;
         const events = stepCarPhysics(car, input, this.trackData, subDt, {
-          weather: this.config.weather,
+          weather: this.currentWetness >= 0.42 ? 'wet' : this.currentCloudCover >= 0.48 ? 'overcast' : this.config.weather,
           assists: this.config.assists,
           totalLaps,
           racing,
           slipstreamFactor: slipstream,
+          wetness: this.config.dynamicWeather && this.config.mode !== 'timetrial' ? this.currentWetness : undefined,
+          cloudCover: this.config.dynamicWeather && this.config.mode !== 'timetrial' ? this.currentCloudCover : undefined,
         });
 
         if (car.isPlayer) {
@@ -2696,9 +3313,22 @@ export class RaceEngine {
                 this.audio.playUpshift(newGear);
               }
               this.lastPlayerGear = newGear;
-            } else if (ev.type === 'barrier' && (ev.impact ?? 0) > 0.12) {
-              this.camTrauma = Math.min(1, this.camTrauma + (ev.impact ?? 0.3) * 0.7);
-              this.audio.playImpact(ev.impact ?? 0.4);
+            } else if (ev.type === 'barrier' && (ev.impact ?? 0) > 0.08) {
+              const imp = ev.impact ?? 0.3;
+              this.emitSparkBurst(
+                car.x,
+                car.y + 0.35,
+                car.z,
+                car.heading,
+                Math.abs(car.speed),
+                Math.min(18, Math.round(6 + imp * 16)),
+                6.5,
+                3.2
+              );
+              if (imp > 0.12) {
+                this.camTrauma = Math.min(1, this.camTrauma + imp * 0.7);
+                this.audio.playImpact(imp);
+              }
             } else if (ev.type === 'sector' && ev.sector && ev.timeMs !== undefined) {
               const prevBest = car.bestSectorTimes[ev.sector - 1];
               const delta = prevBest !== null && prevBest !== ev.timeMs ? ev.timeMs - prevBest : null;
@@ -2712,7 +3342,14 @@ export class RaceEngine {
                 expiresAt: now + 2600,
               };
             } else if (ev.type === 'lap' && ev.timeMs !== undefined) {
-              const saved = saveBestLap(this.config.circuitId, ev.timeMs, this.config.teamId, this.config.weather);
+              const effWeather = this.currentWetness >= 0.42 ? 'wet' : this.currentCloudCover >= 0.48 ? 'overcast' : this.config.weather;
+              const finalizedGhost = this.ghostRecorder.finalize(this.config.circuitId, ev.timeMs, this.config.teamId);
+              if (finalizedGhost && saveGhostIfFaster(finalizedGhost)) {
+                this.activeGhostLap = finalizedGhost;
+                this.rebuildGhostRig();
+              }
+              this.ghostRecorder.reset();
+              const saved = saveBestLap(this.config.circuitId, ev.timeMs, this.config.teamId, effWeather);
               this.records = saved.records;
               if (saved.isNewRecord) {
                 this.isNewRecord = true;
@@ -2735,18 +3372,51 @@ export class RaceEngine {
       }
     }
 
-    // Sync car 3D meshes & player audio
+    // Sync car 3D meshes & live Ghost Car hologram
     const player = this.cars.find((c) => c.isPlayer);
     for (const car of this.cars) {
       const rig = this.carRigs.get(car.id);
       if (rig) this.syncCarRig(car, rig, dt);
     }
 
+    if (player && this.gameState === 'playing' && this.countdownStage === -2) {
+      this.ghostRecorder.record({
+        tMs: player.currentLapMs,
+        x: player.x,
+        y: player.y,
+        z: player.z,
+        h: player.heading,
+        p: player.groundPitch + player.bodyPitch,
+        r: player.groundRoll + player.bodyRoll,
+        s: player.steerAngle,
+        u: player.trackT,
+      });
+      if (this.ghostRig && this.activeGhostLap && this.ghostEnabled) {
+        const gs = sampleGhostAtTime(this.activeGhostLap.samples, player.currentLapMs);
+        if (gs) {
+          this.ghostRig.root.visible = true;
+          this.ghostRig.root.position.set(gs.x, gs.y, gs.z);
+          this.ghostRig.root.rotation.order = 'YXZ';
+          this.ghostRig.root.rotation.set(gs.p, gs.h, gs.r);
+          this.ghostDeltaMs = computeGhostDeltaMs(
+            player.currentLapMs,
+            player.trackT,
+            this.activeGhostLap.samples
+          );
+        }
+      } else if (this.ghostRig) {
+        this.ghostRig.root.visible = false;
+        this.ghostDeltaMs = null;
+      }
+    } else if (this.ghostRig) {
+      this.ghostRig.root.visible = false;
+    }
+
     if (player && this.gameState === 'playing') {
       const speedRatio = Math.min(1.1, Math.abs(player.speed) / 96);
       // Compute how deeply player sits inside a rival car's dense spray wake (clears when stepping sideways!)
       let targetInSpray = 0;
-      if (this.config.weather === 'wet' && player.speed > 12) {
+      if ((this.config.weather === 'wet' || this.currentWetness >= 0.32) && player.speed > 12) {
         const sinP = Math.sin(player.heading);
         const cosP = Math.cos(player.heading);
         for (const other of this.cars) {
@@ -2767,7 +3437,7 @@ export class RaceEngine {
       }
       this.playerInSpray += (targetInSpray - this.playerInSpray) * Math.min(1, dt * 6.5);
 
-      const wetIntensity = this.config.weather === 'wet' ? this.rainIntensity : 0;
+      const wetIntensity = this.config.weather === 'wet' || this.currentWetness >= 0.15 ? Math.max(this.rainIntensity, this.currentWetness * 0.6) : 0;
       this.audio.updateTelemetry(
         player.rpm,
         playerInput.throttle,
@@ -2903,8 +3573,8 @@ export class RaceEngine {
     const cosSlope = Math.cos(player.groundPitch);
 
     // Normal gameplay camera target (used directly AND as final landing point for countdown "1")
-    const normalPos = new THREE.Vector3();
-    const normalLook = new THREE.Vector3();
+    const normalPos = _normalPos;
+    const normalLook = _normalLook;
     if (this.cameraMode === 'chase') {
       normalPos.set(player.x - sinH * 8.2 * cosSlope, player.y + 3.15 - slopeUp * 2.2, player.z - cosH * 8.2 * cosSlope);
       normalLook.set(player.x + sinH * 8.5, player.y + 1.05 + slopeUp * 6.8, player.z + cosH * 8.5);
@@ -2975,7 +3645,10 @@ export class RaceEngine {
           const e = easeInOutCubic(p);
           const orbitYaw = -0.8 + e * 1.95; // wide graceful pan across the full track
           const radius = span * (isPortrait ? 0.78 : 0.62) * (1.06 - e * 0.14);
-          const alt = span * (isPortrait ? 0.48 : 0.31) * (1.05 - e * 0.18);
+          const altRatio = this.config.circuitId === 'singapore'
+            ? (isPortrait ? 0.56 : 0.42)
+            : (isPortrait ? 0.48 : 0.31);
+          const alt = span * altRatio * (1.05 - e * 0.18);
 
           _camDesired.set(
             cx + Math.sin(orbitYaw) * radius,
@@ -3269,11 +3942,23 @@ export class RaceEngine {
       currentRearWing: player.rearWing,
       queuedFrontWing: this.pitQueuedFrontWing,
       queuedRearWing: this.pitQueuedRearWing,
-      weather: this.config.weather,
+      weather: this.currentWetness >= 0.42 ? 'wet' : this.currentCloudCover >= 0.48 ? 'overcast' : this.config.weather,
       steerAngle: player.steerAngle,
       rainIntensity: this.rainIntensity,
       inSpray: this.playerInSpray,
       playerLockup: player.isLockingUp,
+      dynamicWeather: this.config.mode !== 'timetrial' && Boolean(this.config.dynamicWeather),
+      weatherLabel: this.currentWeatherLabel,
+      forecastLabel: this.currentForecastLabel,
+      wetness: this.currentWetness,
+      ghostActive: this.ghostEnabled && Boolean(this.activeGhostLap),
+      ghostDeltaMs: this.ghostEnabled ? this.ghostDeltaMs : null,
+      ghostLapMs: this.activeGhostLap ? this.activeGhostLap.lapTimeMs : null,
+      timeOfDay: resolveEffectiveTimeOfDay(this.config.timeOfDay, this.trackData.circuit.biome.isNight, this.config.story?.atmosphere),
+      isNight: getTimeOfDayAtmosphere(
+        resolveEffectiveTimeOfDay(this.config.timeOfDay, this.trackData.circuit.biome.isNight, this.config.story?.atmosphere),
+        this.trackData.circuit.biome
+      ).isNight,
     });
   }
 
@@ -3295,6 +3980,11 @@ export class RaceEngine {
     window.removeEventListener('pointercancel', this.pointerUpBound);
 
     for (const rig of this.carRigs.values()) rig.dispose();
+    if (this.ghostRig) {
+      this.ghostDisposeStyle?.();
+      this.ghostRig.dispose();
+      this.ghostRig = null;
+    }
     this.photoDofPass?.dispose();
     this.photoDofPass = null;
     this.garageShowroom?.dispose();
@@ -3311,9 +4001,20 @@ export class RaceEngine {
       this.tireSprayPoints.geometry.dispose();
       (this.tireSprayPoints.material as THREE.Material).dispose();
     }
+    if (this.sparkMesh) {
+      this.sparkMesh.geometry.dispose();
+      (this.sparkMesh.material as THREE.Material).dispose();
+    }
+    if (this.leafMesh) {
+      this.leafMesh.geometry.dispose();
+      (this.leafMesh.material as THREE.Material).dispose();
+    }
     this.rainTex?.dispose();
     this.sprayTex?.dispose();
     this.wetGlowTex?.dispose();
+    this.leafTex?.dispose();
+    this.dynamicEnvTex?.dispose();
+    this.envMapTex?.dispose();
     for (const refl of this.wetTailReflections.values()) {
       refl.geometry.dispose();
       (refl.material as THREE.Material).dispose();
@@ -3336,20 +4037,26 @@ export class RaceEngine {
     if (this.sharedAssets.liveryTexCache) {
       disposeLiveryTextureCache(this.sharedAssets.liveryTexCache);
     }
+    this.sharedAssets.carbonBumpTex.dispose();
+    this.sharedAssets.brushedMetalTex.dispose();
+    this.sharedAssets.brakeRotorTex.dispose();
     this.sharedAssets.wheelFrontGeo.dispose();
     this.sharedAssets.wheelRearGeo.dispose();
     this.sharedAssets.rimFrontGeo.dispose();
     this.sharedAssets.rimRearGeo.dispose();
     this.sharedAssets.wheelCoverGeo.dispose();
+    this.sharedAssets.brakeRotorGeo.dispose();
     this.sharedAssets.stripeFrontGeo.dispose();
     this.sharedAssets.stripeRearGeo.dispose();
     this.sharedAssets.nutGeo.dispose();
+    this.sharedAssets.nutCollarGeo.dispose();
     this.sharedAssets.shadowPlaneGeo.dispose();
     this.sharedAssets.carbonMat.dispose();
     this.sharedAssets.rubberMat.dispose();
     this.sharedAssets.titaniumMat.dispose();
     this.sharedAssets.chromeMat.dispose();
     this.sharedAssets.brakeMat.dispose();
+    this.sharedAssets.brakeRotorMat.dispose();
     this.sharedAssets.rimMat.dispose();
     this.sharedAssets.darkIntakeMat.dispose();
     this.sharedAssets.tcamYellowMat.dispose();

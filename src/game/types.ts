@@ -1,11 +1,12 @@
 export type GameState = 'title' | 'playing' | 'paused' | 'photo' | 'gameover';
 export type GameMode = 'race' | 'timetrial';
 export type WeatherMode = 'dry' | 'overcast' | 'wet';
+export type TimeOfDay = 'sunrise' | 'morning' | 'evening' | 'sunset' | 'night';
 export type AssistMode = 'standard' | 'pro';
 export type DifficultyMode = 'rookie' | 'pro' | 'alien';
 export type CameraMode = 'chase' | 'tcam' | 'cockpit' | 'far';
 export type TireCompound = 'soft' | 'medium' | 'hard';
-export type CircuitId = 'monza' | 'monaco' | 'spa' | 'silverstone' | 'suzuka' | 'interlagos';
+export type CircuitId = 'monza' | 'monaco' | 'spa' | 'silverstone' | 'suzuka' | 'interlagos' | 'montreal' | 'singapore';
 
 export type PaintFinish = 'matte' | 'satin' | 'metallic' | 'gloss';
 export type WheelCoverStyle = 'alloy' | 'chrome' | 'dark' | 'chevron' | 'aero';
@@ -92,24 +93,25 @@ export const TEAMS: TeamLivery[] = [
     name: 'Red Bull RB22',
     chassisCode: 'RB22',
     code: 'RBR',
-    primary: '#0b1c54',
-    secondary: '#e0112b',
-    accent: '#facc15',
-    wing: '#081233',
+    primary: '#0a1f63',
+    secondary: '#d90f2b',
+    accent: '#ffb800',
+    wing: '#07122e',
+    rearWingAccent: '#091842',
     helmet: '#1e3a8a',
     visor: '#f59e0b',
     number: 1,
     driverName: 'M. Vermeer',
     driverCode: 'VER',
-    metallic: 0.48,
-    roughness: 0.14,
+    metallic: 0.36,
+    roughness: 0.22,
     paintFinish: 'gloss',
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.035,
-    haloColor: '#0b1c54',
+    clearcoat: 0.94,
+    clearcoatRoughness: 0.08,
+    haloColor: '#0a1f63',
     airboxStyle: 'yellow',
-    noseTipColor: '#facc15',
-    wheelCoverStyle: 'dark',
+    noseTipColor: '#ffb800',
+    wheelCoverStyle: 'aero',
   },
   {
     id: 'silver',
@@ -306,23 +308,24 @@ export const TEAMS: TeamLivery[] = [
     name: 'Valkyrie GP',
     chassisCode: 'VLK-26',
     code: 'VLK',
-    primary: '#14171d',
-    secondary: '#1e242e',
-    accent: '#00e5ff',
-    wing: '#0b0e13',
-    helmet: '#00e5ff',
-    visor: '#0b1220',
+    primary: '#008f47',
+    secondary: '#08327a',
+    accent: '#00e676',
+    wing: '#071b33',
+    rearWingAccent: '#062c54',
+    helmet: '#00e676',
+    visor: '#0284c7',
     number: 9,
     driverName: 'Rook',
     driverCode: 'ROK',
-    metallic: 0.28,
-    roughness: 0.54,
-    paintFinish: 'matte',
-    clearcoat: 0.06,
-    clearcoatRoughness: 0.58,
-    haloColor: '#14171d',
+    metallic: 0.56,
+    roughness: 0.24,
+    paintFinish: 'metallic',
+    clearcoat: 0.94,
+    clearcoatRoughness: 0.06,
+    haloColor: '#007a3d',
     airboxStyle: 'carbon',
-    wheelCoverStyle: 'dark',
+    wheelCoverStyle: 'aero',
   },
 ];
 
@@ -362,6 +365,9 @@ export interface RaceConfig {
   laps: number;
   opponentTeamIds?: string[];
   story?: StoryRaceContext;
+  timeOfDay?: TimeOfDay;
+  dynamicWeather?: boolean;
+  ghostEnabled?: boolean;
 }
 
 export interface StandingEntry {
@@ -456,6 +462,16 @@ export interface HudSnapshot {
   rainIntensity: number;
   inSpray: number;
   playerLockup: boolean;
+  // Dynamic mid-race weather & live ghost car telemetry
+  dynamicWeather?: boolean;
+  weatherLabel?: string;
+  forecastLabel?: string;
+  wetness?: number;
+  ghostActive?: boolean;
+  ghostDeltaMs?: number | null;
+  ghostLapMs?: number | null;
+  timeOfDay?: TimeOfDay;
+  isNight?: boolean;
 }
 
 export type PitPhase = 'none' | 'servicing' | 'released';

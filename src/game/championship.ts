@@ -18,6 +18,8 @@ export const SEASON_CALENDAR: ReadonlyArray<{
   { circuitId: 'silverstone', defaultWeather: 'overcast' },
   { circuitId: 'suzuka', defaultWeather: 'dry' },
   { circuitId: 'interlagos', defaultWeather: 'dry' },
+  { circuitId: 'montreal', defaultWeather: 'dry' },
+  { circuitId: 'singapore', defaultWeather: 'dry' },
 ];
 
 export const POINTS_TABLE: readonly number[] = [25, 18, 15, 12, 10, 8, 6, 4];

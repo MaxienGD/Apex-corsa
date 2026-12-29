@@ -1,0 +1,180 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Hardened global primitives
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidUsername(name) {
+      return name is string
+        && name.size() >= 1
+        && name.size() <= 18
+        && name.matches('^[a-zA-Z0-9 _\\-]+$');
+    }
+
+    function isValidCircuitId(circuitId) {
+      return circuitId in ['monza', 'monaco', 'spa', 'silverstone', 'suzuka', 'interlagos', 'montreal', 'singapore'];
+    }
+
+    function isValidWeather(weather) {
+      return weather in ['dry', 'overcast', 'wet'];
+    }
+
+    function isValidStoryState(story) {
+      return story is map
+        && story.keys().hasAll(['playerUsername', 'loyalty', 'respect', 'selectedEpisode', 'episodes'])
+        && story.keys().hasOnly(['playerUsername', 'loyalty', 'respect', 'selectedEpisode', 'episodes'])
+        && isValidUsername(story.playerUsername)
+        && story.loyalty is number
+        && story.loyalty >= 0
+        && story.loyalty <= 100
+        && story.respect is number
+        && story.respect >= 0
+        && story.respect <= 100
+        && story.selectedEpisode is int
+        && story.selectedEpisode >= 1
+        && story.selectedEpisode <= 15
+        && story.episodes is map
+        && story.episodes.size() <= 15;
+    }
+
+    // Validation Blueprint synchronized verbatim with firebase-blueprint.json
+    function isValidUserAccount(data, userId) {
+      return data is map
+        && data.keys().hasAll(['uid', 'username', 'records', 'customLiveries', 'storyState', 'championship', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'username', 'records', 'customLiveries', 'storyState', 'championship', 'createdAt', 'updatedAt'])
+        && data.uid is string
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && isValidUsername(data.username)
+        && data.records is map
+        && data.records.size() <= 16
+        && data.customLiveries is map
+        && data.customLiveries.size() <= 20
+        && isValidStoryState(data.storyState)
+        && (data.championship == null || (data.championship is map && data.championship.size() <= 16))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint for Global Leaderboard entries (zero PII)
+    function isValidLeaderboardEntry(data, circuitId, userId) {
+      return data is map
+        && data.keys().hasAll(['uid', 'circuitId', 'username', 'bestLapMs', 'teamId', 'weather', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'circuitId', 'username', 'bestLapMs', 'teamId', 'weather', 'updatedAt'])
+        && data.uid is string
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.circuitId is string
+        && isValidCircuitId(data.circuitId)
+        && data.circuitId == circuitId
+        && isValidUsername(data.username)
+        && data.bestLapMs is number
+        && data.bestLapMs >= 15000
+        && data.bestLapMs <= 600000
+        && data.teamId is string
+        && data.teamId.size() >= 1
+        && data.teamId.size() <= 32
+        && data.teamId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.weather is string
+        && isValidWeather(data.weather)
+        && data.updatedAt is timestamp;
+    }
+
+    // Private per-user account document (no PII fields, strictly owner-only, zero list enumeration)
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && isValidUserAccount(incoming(), userId)
+        && isOwner(userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && isValidUserAccount(incoming(), userId)
+        && isOwner(userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Update username (and synced storyState.playerUsername)
+          incoming().diff(existing()).affectedKeys().hasOnly(['username', 'storyState', 'updatedAt'])
+          // Action: Sync game progress (records, liveries, story, championship)
+          || incoming().diff(existing()).affectedKeys().hasOnly(['records', 'customLiveries', 'storyState', 'championship', 'updatedAt'])
+          // Action: Combined username + progress save
+          || incoming().diff(existing()).affectedKeys().hasOnly(['username', 'records', 'customLiveries', 'storyState', 'championship', 'updatedAt'])
+        );
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+    }
+
+    // Public per-circuit global lap leaderboards (bounded reads, owner-only non-PII writes)
+    match /leaderboards/{circuitId}/entries/{userId} {
+      allow get: if isValidCircuitId(circuitId) && isValidId(userId);
+      allow list: if isValidCircuitId(circuitId)
+        && request.query.limit != null
+        && request.query.limit <= 50;
+
+      allow create: if isSignedIn()
+        && isValidCircuitId(circuitId)
+        && isValidId(userId)
+        && isValidLeaderboardEntry(incoming(), circuitId, userId)
+        && isOwner(userId)
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidCircuitId(circuitId)
+        && isValidId(userId)
+        && isValidLeaderboardEntry(incoming(), circuitId, userId)
+        && isOwner(userId)
+        && incoming().uid == existing().uid
+        && incoming().circuitId == existing().circuitId
+        && incoming().bestLapMs <= existing().bestLapMs
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Faster lap submission
+          incoming().diff(existing()).affectedKeys().hasOnly(['username', 'bestLapMs', 'teamId', 'weather', 'updatedAt'])
+          // Action: Username refresh on existing record
+          || incoming().diff(existing()).affectedKeys().hasOnly(['username', 'updatedAt'])
+        );
+
+      allow delete: if isOwner(userId) && isValidCircuitId(circuitId) && isValidId(userId);
+    }
+  }
+}

@@ -10,6 +10,52 @@ function seededRand(seed: number): () => number {
   };
 }
 
+/** Smooth periodic hash in [0, 1] for seamlessly tileable procedural noise. */
+function hash2Periodic(ix: number, iy: number, period: number, seed: number): number {
+  const px = ((ix % period) + period) % period;
+  const py = ((iy % period) + period) % period;
+  let h = (px * 374761393 + py * 668265263 + seed * 1442695041) | 0;
+  h = ((h ^ (h >> 13)) * 1274126177) | 0;
+  return ((h ^ (h >> 16)) >>> 0) / 4294967295;
+}
+
+/** Seamless tileable bilinear value noise with Hermite smoothing. */
+function tileableNoise2D(u: number, v: number, freq: number, seed: number): number {
+  const x = u * freq;
+  const y = v * freq;
+  const ix = Math.floor(x);
+  const iy = Math.floor(y);
+  const fx = x - ix;
+  const fy = y - iy;
+  const sx = fx * fx * (3 - 2 * fx);
+  const sy = fy * fy * (3 - 2 * fy);
+  const a = hash2Periodic(ix, iy, freq, seed);
+  const b = hash2Periodic(ix + 1, iy, freq, seed);
+  const c = hash2Periodic(ix, iy + 1, freq, seed);
+  const d = hash2Periodic(ix + 1, iy + 1, freq, seed);
+  return a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy;
+}
+
+/** Multi-octave domain-warped hydraulic/ridge erosion noise in [0, 1] for gullies, soil wear & gravel washouts. */
+function tileableErosionNoise(u: number, v: number, baseFreq: number, octaves: number, seed: number): number {
+  const warpX = (tileableNoise2D(u, v, baseFreq, seed + 17) - 0.5) * 0.16;
+  const warpY = (tileableNoise2D(u + 0.37, v + 0.61, baseFreq, seed + 43) - 0.5) * 0.16;
+  let sum = 0;
+  let amp = 0.5;
+  let norm = 0;
+  let freq = baseFreq;
+  for (let o = 0; o < octaves; o++) {
+    const n = tileableNoise2D(u + warpX, v + warpY, freq, seed + o * 101);
+    // Ridged/gully transform sharpens erosion channels naturally
+    const ridge = 1.0 - Math.abs(n * 2.0 - 1.0);
+    sum += ridge * ridge * amp;
+    norm += amp;
+    freq *= 2;
+    amp *= 0.5;
+  }
+  return norm > 0 ? sum / norm : 0.5;
+}
+
 export function createAsphaltTextures(
   maxAniso: number,
   tintHex: string,
@@ -91,14 +137,19 @@ export function createAsphaltTextures(
     }
   }
 
-  // Asphalt aggregate speckle
+  // Asphalt aggregate speckle layered with subtle hydraulic weathering erosion patches
   const img = cCtx.getImageData(0, 0, size, size);
   const d = img.data;
-  for (let i = 0; i < d.length; i += 4) {
-    const n = (rand() - 0.5) * (isWet ? 16 : 26);
-    d[i] = Math.max(0, Math.min(255, d[i] + n));
-    d[i + 1] = Math.max(0, Math.min(255, d[i + 1] + n));
-    d[i + 2] = Math.max(0, Math.min(255, d[i + 2] + n));
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    for (let x = 0; x < size; x++) {
+      const idx = (y * size + x) * 4;
+      const n = (rand() - 0.5) * (isWet ? 16 : 26);
+      const er = (tileableErosionNoise(x / size, v, 4, 3, 211) - 0.52) * (isWet ? 14 : 18);
+      d[idx] = Math.max(0, Math.min(255, d[idx] + n - er));
+      d[idx + 1] = Math.max(0, Math.min(255, d[idx + 1] + n - er));
+      d[idx + 2] = Math.max(0, Math.min(255, d[idx + 2] + n - er));
+    }
   }
   cCtx.putImageData(img, 0, 0);
 
@@ -271,6 +322,23 @@ export function createGroundTexture(maxAniso: number, baseHex: string, accentHex
       }
     }
   }
+
+  // Hydraulic erosion noise carving natural soil drainage hollows, ridges & sediment variation
+  const gImg = ctx.getImageData(0, 0, size, size);
+  const gd = gImg.data;
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    for (let x = 0; x < size; x++) {
+      const idx = (y * size + x) * 4;
+      const e = tileableErosionNoise(x / size, v, 4, 4, 919);
+      const ridgeLift = (e - 0.48) * 34;
+      const soilShift = e < 0.34 ? (0.34 - e) * 42 : 0;
+      gd[idx] = Math.max(0, Math.min(255, gd[idx] + ridgeLift + soilShift * 0.55));
+      gd[idx + 1] = Math.max(0, Math.min(255, gd[idx + 1] + ridgeLift - soilShift * 0.18));
+      gd[idx + 2] = Math.max(0, Math.min(255, gd[idx + 2] + ridgeLift * 0.7 - soilShift * 0.38));
+    }
+  }
+  ctx.putImageData(gImg, 0, 0);
 
   // Subtle darker loam / turf tufts so grass feels rich rather than flat plastic
   for (let i = 0; i < 6500; i++) {
@@ -912,48 +980,49 @@ export function createLiveryStripeTexture(team: TeamLivery, side: 'right' | 'lef
     }
 
     case 'bull': {
-      // Red Bull RB22: Richer glossy deep blue + dynamic red/yellow kinetic sweep
-      ctx.fillStyle = '#091438';
+      // Red Bull RB22: Glossy heritage blue + obsidian navy + Ford Racing blue & crimson/gold accents
+      const bg = ctx.createLinearGradient(0, 0, w, h);
+      bg.addColorStop(0, '#0e2d8a');
+      bg.addColorStop(0.55, '#091a52');
+      bg.addColorStop(1, '#040a21');
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, w, h);
+
+      ctx.strokeStyle = 'rgba(59,130,246,0.16)';
+      ctx.lineWidth = 2;
+      for (let x = -h; x < w + h; x += 28) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x + h * 0.65, h);
+        ctx.stroke();
+      }
+
+      // Ford Racing blue & crimson lower kinetic ribbon
+      ctx.fillStyle = '#1d4ed8';
       ctx.beginPath();
-      ctx.moveTo(w * 0.56, 0);
-      ctx.lineTo(w, 0);
-      ctx.lineTo(w, h);
-      ctx.lineTo(w * 0.44, h);
+      ctx.moveTo(0, h * 0.78);
+      ctx.lineTo(w * 0.85, h * 0.66);
+      ctx.lineTo(w, h * 0.54);
+      ctx.lineTo(w, h * 0.72);
+      ctx.lineTo(0, h * 0.88);
       ctx.closePath();
       ctx.fill();
 
-      // Bold racing yellow sunburst disc behind rear charge slash
-      ctx.fillStyle = accent;
-      ctx.beginPath();
-      ctx.arc(w * 0.68, h * 0.46, 98, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Dynamic twin red charging chevrons
       ctx.fillStyle = secondary;
       ctx.beginPath();
-      ctx.moveTo(w * 0.32, h * 0.78);
-      ctx.lineTo(w * 0.62, h * 0.1);
-      ctx.lineTo(w * 0.76, h * 0.1);
-      ctx.lineTo(w * 0.46, h * 0.78);
+      ctx.moveTo(0, h * 0.84);
+      ctx.lineTo(w * 0.88, h * 0.72);
+      ctx.lineTo(w, h * 0.62);
+      ctx.lineTo(w, h * 0.68);
+      ctx.lineTo(0, h * 0.88);
       ctx.closePath();
       ctx.fill();
 
-      ctx.beginPath();
-      ctx.moveTo(w * 0.56, h * 0.78);
-      ctx.lineTo(w * 0.84, h * 0.1);
-      ctx.lineTo(w * 0.96, h * 0.1);
-      ctx.lineTo(w * 0.68, h * 0.78);
-      ctx.closePath();
-      ctx.fill();
-
-      // Glossy forward yellow trim swoosh
-      ctx.strokeStyle = accent;
-      ctx.lineWidth = 14;
-      ctx.beginPath();
-      ctx.moveTo(w * 0.03, h * 0.2);
-      ctx.lineTo(w * 0.46, h * 0.2);
-      ctx.lineTo(w * 0.3, h * 0.68);
-      ctx.stroke();
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = 'italic 800 92px "Chakra Petch", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('ORACLE', w * 0.44, h * 0.46);
       break;
     }
 
@@ -1284,57 +1353,26 @@ export function createLiveryStripeTexture(team: TeamLivery, side: 'right' | 'lef
 
     case 'valkyrie':
     default: {
-      // Valkyrie GP (Story Mode): Matte carbon black diagonal weave + razor-sharp electric cyan slashes
-      ctx.fillStyle = secondary;
+      // Valkyrie GP: Emerald green shifting smoothly into electric teal & sapphire blue
+      const gb = ctx.createLinearGradient(0, 0, w, h);
+      gb.addColorStop(0, '#00c464');
+      gb.addColorStop(0.45, '#00a859');
+      gb.addColorStop(0.75, '#0284c7');
+      gb.addColorStop(1, '#0b3b8c');
+      ctx.fillStyle = gb;
       ctx.fillRect(0, 0, w, h);
 
-      ctx.fillStyle = primary;
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.lineTo(w * 0.72, 0);
-      ctx.lineTo(w * 0.44, h);
-      ctx.lineTo(0, h);
-      ctx.closePath();
-      ctx.fill();
-
-      // Matte carbon diagonal striations
-      ctx.save();
-      ctx.globalAlpha = 0.24;
-      ctx.fillStyle = '#07090d';
-      for (let x = -h; x < w + h; x += 38) {
-        ctx.beginPath();
-        ctx.moveTo(x, 0);
-        ctx.lineTo(x + 16, 0);
-        ctx.lineTo(x + h * 0.35 + 16, h);
-        ctx.lineTo(x + h * 0.35, h);
-        ctx.closePath();
-        ctx.fill();
-      }
-      ctx.restore();
-
-      // Sweeping twin electric cyan aero blades
       ctx.fillStyle = accent;
       ctx.beginPath();
-      ctx.moveTo(w * 0.22, h);
-      ctx.lineTo(w * 0.54, 0);
-      ctx.lineTo(w * 0.62, 0);
-      ctx.lineTo(w * 0.3, h);
+      ctx.moveTo(w * 0.52, 0);
+      ctx.lineTo(w * 0.555, 0);
+      ctx.lineTo(w * 0.255, h);
+      ctx.lineTo(w * 0.22, h);
       ctx.closePath();
       ctx.fill();
 
-      ctx.globalAlpha = 0.8;
-      ctx.beginPath();
-      ctx.moveTo(w * 0.35, h);
-      ctx.lineTo(w * 0.67, 0);
-      ctx.lineTo(w * 0.71, 0);
-      ctx.lineTo(w * 0.39, h);
-      ctx.closePath();
-      ctx.fill();
-      ctx.globalAlpha = 1;
-
-      // Ground-effect cyan rail
-      ctx.fillStyle = accent;
-      ctx.fillRect(0, h - 30, w, 18);
+      ctx.fillStyle = '#0ea5e9';
+      ctx.fillRect(0, h - 24, w, 14);
       break;
     }
   }
@@ -1425,6 +1463,19 @@ export function createBarrierTexture(baseHex: string, maxAniso: number): THREE.C
   ctx.fillStyle = grime;
   ctx.fillRect(0, 70, 512, 58);
 
+  // Vertical rainwater erosion streaks & weathering grime along concrete/Tecpro faces
+  for (let x = 0; x < 512; x += 4) {
+    const streak = tileableErosionNoise(x / 512, 0.25, 8, 3, 613);
+    if (streak > 0.54) {
+      const sg = ctx.createLinearGradient(0, 0, 0, 128);
+      sg.addColorStop(0, `rgba(18,20,24,${((streak - 0.52) * 0.42).toFixed(3)})`);
+      sg.addColorStop(0.65, `rgba(18,20,24,${((streak - 0.52) * 0.16).toFixed(3)})`);
+      sg.addColorStop(1, 'rgba(18,20,24,0.0)');
+      ctx.fillStyle = sg;
+      ctx.fillRect(x, 0, 3 + Math.round(rand() * 3), 128);
+    }
+  }
+
   for (let i = 0; i < 400; i++) {
     ctx.fillStyle = rand() > 0.5 ? 'rgba(0,0,0,0.08)' : 'rgba(255,255,255,0.05)';
     ctx.fillRect(rand() * 512, rand() * 128, 3, 3);
@@ -1449,17 +1500,33 @@ export function createRunoffTexture(baseHex: string, maxAniso: number): THREE.Ca
   ctx.fillStyle = baseHex;
   ctx.fillRect(0, 0, size, size);
 
+  // Multi-octave erosion washouts carved across gravel traps (damp sediment gullies + sunlit pebble crests)
+  const rImg = ctx.getImageData(0, 0, size, size);
+  const rd = rImg.data;
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    for (let x = 0; x < size; x++) {
+      const idx = (y * size + x) * 4;
+      const e = tileableErosionNoise(x / size, v, 5, 4, 515);
+      const lift = (e - 0.5) * 46;
+      rd[idx] = Math.max(0, Math.min(255, rd[idx] + lift));
+      rd[idx + 1] = Math.max(0, Math.min(255, rd[idx + 1] + lift * 0.94));
+      rd[idx + 2] = Math.max(0, Math.min(255, rd[idx + 2] + lift * 0.85));
+    }
+  }
+  ctx.putImageData(rImg, 0, 0);
+
   // Rich raked gravel / pebble runoff trap texture with subtle depth ridges
   for (let i = 0; i < 5200; i++) {
     const shade = rand();
-    ctx.fillStyle = shade > 0.58 ? 'rgba(255,248,230,0.14)' : shade > 0.25 ? 'rgba(72,58,42,0.16)' : 'rgba(20,16,12,0.18)';
+    ctx.fillStyle = shade > 0.58 ? 'rgba(255,248,230,0.16)' : shade > 0.25 ? 'rgba(72,58,42,0.18)' : 'rgba(20,16,12,0.22)';
     const sz = 1 + Math.floor(rand() * 3);
     ctx.fillRect(rand() * size, rand() * size, sz, sz);
   }
 
   // Subtle raked gravel ridges parallel to the track
   for (let x = 0; x < size; x += 14) {
-    ctx.fillStyle = x % 28 === 0 ? 'rgba(0,0,0,0.075)' : 'rgba(255,255,255,0.045)';
+    ctx.fillStyle = x % 28 === 0 ? 'rgba(0,0,0,0.085)' : 'rgba(255,255,255,0.05)';
     ctx.fillRect(x, 0, 5, size);
   }
 
@@ -2328,7 +2395,7 @@ export function createPalmFrondTexture(maxAniso: number): THREE.CanvasTexture {
   return tex;
 }
 
-/** Soft billowing volumetric spray mist sprite for dense rooster-tail tire plumes and lockup smoke. */
+/** Sleek wispy aerodynamic spray mist sprite for translucent rooster-tail plumes and lockup smoke. */
 export function createSprayMistTexture(): THREE.CanvasTexture {
   const size = 128;
   const c = document.createElement('canvas');
@@ -2338,24 +2405,24 @@ export function createSprayMistTexture(): THREE.CanvasTexture {
   const rand = seededRand(9901);
   ctx.clearRect(0, 0, size, size);
 
-  // Layer 7 soft overlapping puffs for realistic turbulent cloud edges
-  for (let i = 0; i < 7; i++) {
-    const ox = size * 0.5 + (rand() - 0.5) * 30;
-    const oy = size * 0.5 + (rand() - 0.5) * 28;
-    const rad = 28 + rand() * 24;
-    const g = ctx.createRadialGradient(ox, oy, 2, ox, oy, rad);
-    g.addColorStop(0, 'rgba(255,255,255,0.52)');
-    g.addColorStop(0.45, 'rgba(240,247,255,0.26)');
-    g.addColorStop(1, 'rgba(240,247,255,0)');
+  // Wispy feathered tendrils radiating softly from core for realistic motion mist
+  for (let i = 0; i < 9; i++) {
+    const ox = size * 0.5 + (rand() - 0.5) * 34;
+    const oy = size * 0.5 + (rand() - 0.5) * 26;
+    const rad = 18 + rand() * 24;
+    const g = ctx.createRadialGradient(ox, oy, 1, ox, oy, rad);
+    g.addColorStop(0, 'rgba(255,255,255,0.34)');
+    g.addColorStop(0.5, 'rgba(226,238,255,0.14)');
+    g.addColorStop(1, 'rgba(226,238,255,0)');
     ctx.fillStyle = g;
     ctx.beginPath();
     ctx.arc(ox, oy, rad, 0, Math.PI * 2);
     ctx.fill();
   }
-  const core = ctx.createRadialGradient(size * 0.5, size * 0.5, 4, size * 0.5, size * 0.5, size * 0.44);
-  core.addColorStop(0, 'rgba(255,255,255,0.68)');
-  core.addColorStop(0.55, 'rgba(235,244,255,0.24)');
-  core.addColorStop(1, 'rgba(235,244,255,0)');
+  const core = ctx.createRadialGradient(size * 0.5, size * 0.5, 2, size * 0.5, size * 0.5, size * 0.4);
+  core.addColorStop(0, 'rgba(255,255,255,0.44)');
+  core.addColorStop(0.55, 'rgba(224,240,255,0.12)');
+  core.addColorStop(1, 'rgba(224,240,255,0)');
   ctx.fillStyle = core;
   ctx.fillRect(0, 0, size, size);
 
@@ -2409,6 +2476,460 @@ export function createWetGlowTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+/** Crisp 2x2 diagonal carbon-fiber twill micro-relief height map for satin composite reflections. */
+export function createCarbonBumpTexture(maxAniso: number): THREE.CanvasTexture {
+  const size = 128;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#505050';
+  ctx.fillRect(0, 0, size, size);
 
+  const step = 8;
+  for (let y = 0; y < size; y += step) {
+    for (let x = 0; x < size; x += step) {
+      const phase = ((x / step) + (y / step)) % 4;
+      const g = phase < 2
+        ? ctx.createLinearGradient(x, y, x + step, y)
+        : ctx.createLinearGradient(x, y, x, y + step);
+      g.addColorStop(0, '#383838');
+      g.addColorStop(0.5, '#e8e8e8');
+      g.addColorStop(1, '#383838');
+      ctx.fillStyle = g;
+      ctx.fillRect(x + 0.5, y + 0.5, step - 1, step - 1);
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(3, 3);
+  tex.anisotropy = Math.min(maxAniso, 8);
+  return tex;
+}
 
+/** Fine directional brushed machined titanium/alloy grain for hard-surface metallic hardware. */
+export function createBrushedMetalTexture(maxAniso: number): THREE.CanvasTexture {
+  const size = 128;
+  const rand = seededRand(8123);
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#808080';
+  ctx.fillRect(0, 0, size, size);
 
+  for (let y = 0; y < size; y++) {
+    const shade = Math.round(108 + (rand() - 0.5) * 44);
+    ctx.fillStyle = `rgb(${shade},${shade},${shade})`;
+    ctx.fillRect(0, y, size, 1);
+  }
+  for (let i = 0; i < 240; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const len = 14 + rand() * 54;
+    const lum = rand() > 0.5 ? 215 : 55;
+    ctx.fillStyle = `rgba(${lum},${lum},${lum},0.16)`;
+    ctx.fillRect(x, y, len, 1);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = Math.min(maxAniso, 4);
+  return tex;
+}
+
+/** Drilled and slotted F1 carbon-ceramic brake rotor disc texture with anodized center bell. */
+export function createBrakeRotorTexture(maxAniso: number): THREE.CanvasTexture {
+  const size = 256;
+  const cx = size * 0.5;
+  const cy = size * 0.5;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+
+  ctx.clearRect(0, 0, size, size);
+
+  // Outer carbon-ceramic friction ring with subtle circumferential lathe wear grooves
+  const ringGrad = ctx.createRadialGradient(cx, cy, size * 0.22, cx, cy, size * 0.49);
+  ringGrad.addColorStop(0.0, '#1e2430');
+  ringGrad.addColorStop(0.28, '#262b35');
+  ringGrad.addColorStop(0.35, '#464d59');
+  ringGrad.addColorStop(0.68, '#383e48');
+  ringGrad.addColorStop(0.95, '#4c5361');
+  ringGrad.addColorStop(1.0, '#1a1e26');
+  ctx.fillStyle = ringGrad;
+  ctx.beginPath();
+  ctx.arc(cx, cy, size * 0.485, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Concentric swept pad scoring lines
+  ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+  ctx.lineWidth = 1.2;
+  for (let r = size * 0.31; r < size * 0.47; r += 5) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // Cross-drilled ventilation holes & angled cooling slots
+  for (let i = 0; i < 18; i++) {
+    const a = (i / 18) * Math.PI * 2;
+    for (let ring = 0; ring < 3; ring++) {
+      const r = size * (0.315 + ring * 0.062);
+      const ang = a + ring * 0.055;
+      ctx.fillStyle = '#07090d';
+      ctx.beginPath();
+      ctx.arc(cx + Math.cos(ang) * r, cy + Math.sin(ang) * r, 3.0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (i % 3 === 0) {
+      ctx.strokeStyle = 'rgba(8,10,14,0.88)';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a + 0.09) * size * 0.295, cy + Math.sin(a + 0.09) * size * 0.295);
+      ctx.lineTo(cx + Math.cos(a - 0.06) * size * 0.465, cy + Math.sin(a - 0.06) * size * 0.465);
+      ctx.stroke();
+    }
+  }
+
+  // Machined billet aluminum floating bobbin rotor bell + fasteners
+  ctx.fillStyle = '#737d8c';
+  ctx.beginPath();
+  ctx.arc(cx, cy, size * 0.265, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#cbd5e1';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.arc(cx, cy, size * 0.258, 0, Math.PI * 2);
+  ctx.stroke();
+  for (let b = 0; b < 10; b++) {
+    const a = (b / 10) * Math.PI * 2;
+    ctx.fillStyle = '#1f2937';
+    ctx.beginPath();
+    ctx.arc(cx + Math.cos(a) * size * 0.23, cy + Math.sin(a) * size * 0.23, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#d1d5db';
+    ctx.beginPath();
+    ctx.arc(cx + Math.cos(a) * size * 0.23, cy + Math.sin(a) * size * 0.23, 2.1, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.fillStyle = '#0f131a';
+  ctx.beginPath();
+  ctx.arc(cx, cy, size * 0.135, 0, Math.PI * 2);
+  ctx.fill();
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = Math.min(maxAniso, 8);
+  return tex;
+}
+
+/** Embossed hard-surface barrier bump map (horizontal Armco steel corrugations or concrete slab joints & bolts). */
+export function createBarrierBumpTexture(maxAniso: number, isArmco: boolean): THREE.CanvasTexture {
+  const w = 512;
+  const h = 128;
+  const rand = seededRand(isArmco ? 441 : 442);
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d')!;
+
+  ctx.fillStyle = '#808080';
+  ctx.fillRect(0, 0, w, h);
+
+  if (isArmco) {
+    // Deep pressed W-beam galvanized steel corrugations
+    const profile = ctx.createLinearGradient(0, 0, 0, h);
+    profile.addColorStop(0.0, '#606060');
+    profile.addColorStop(0.14, '#dcdcdc');
+    profile.addColorStop(0.28, '#383838');
+    profile.addColorStop(0.42, '#e4e4e4');
+    profile.addColorStop(0.56, '#303030');
+    profile.addColorStop(0.72, '#dcdcdc');
+    profile.addColorStop(0.86, '#3c3c3c');
+    profile.addColorStop(1.0, '#606060');
+    ctx.fillStyle = profile;
+    ctx.fillRect(0, 0, w, h);
+    // Vertical splice plates & raised bolt rows
+    for (let x = 0; x < w; x += 128) {
+      ctx.fillStyle = '#202020';
+      ctx.fillRect(x, 0, 4, h);
+      ctx.fillStyle = '#f2f2f2';
+      for (const by of [20, 56, 92]) {
+        ctx.beginPath();
+        ctx.arc(x + 12, by, 3.2, 0, Math.PI * 2);
+        ctx.arc(x + w - 12 > w ? 0 : x + 116, by, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  } else {
+    // Recessed concrete jersey-barrier joints, bevelled upper lip, and tie-rod recesses
+    ctx.fillStyle = '#c8c8c8';
+    ctx.fillRect(0, 0, w, 14);
+    ctx.fillStyle = '#484848';
+    ctx.fillRect(0, 28, w, 6);
+    ctx.fillRect(0, 68, w, 8);
+    ctx.fillStyle = '#b4b4b4';
+    ctx.fillRect(0, 34, w, 4);
+    ctx.fillRect(0, 76, w, 4);
+    for (let x = 0; x < w; x += 64) {
+      ctx.fillStyle = '#1d1d1d';
+      ctx.fillRect(x, 0, 4, h);
+      ctx.fillStyle = '#dcdcdc';
+      ctx.fillRect(x + 4, 0, 2, h);
+      for (const by of [20, 52, 98]) {
+        ctx.fillStyle = '#2f2f2f';
+        ctx.beginPath();
+        ctx.arc(x + 32, by, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  for (let i = 0; i < 650; i++) {
+    const v = rand() > 0.5 ? 255 : 0;
+    ctx.fillStyle = `rgba(${v},${v},${v},0.06)`;
+    ctx.fillRect(rand() * w, rand() * h, 2, 2);
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.anisotropy = Math.min(maxAniso, 4);
+  return tex;
+}
+
+/** Crisp sawtooth ribbed rumble-strip relief bump map for apex kerbs. */
+export function createKerbBumpTexture(maxAniso: number): THREE.CanvasTexture {
+  const size = 128;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#686868';
+  ctx.fillRect(0, 0, size, size);
+
+  // Bold alternating ribbed bevel ledges across the kerb profile
+  for (let y = 0; y < size; y += 16) {
+    const g = ctx.createLinearGradient(0, y, 0, y + 16);
+    g.addColorStop(0.0, '#2e2e2e');
+    g.addColorStop(0.25, '#e6e6e6');
+    g.addColorStop(0.75, '#f0f0f0');
+    g.addColorStop(1.0, '#2a2a2a');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, y, size, 16);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = Math.min(maxAniso, 4);
+  return tex;
+}
+
+/** Transparent Grade-1 diamond chain-link steel catch fence with horizontal tension cables. */
+export function createCatchFenceTexture(maxAniso: number): THREE.CanvasTexture {
+  const w = 128;
+  const h = 128;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, w, h);
+
+  // Crisp galvanized diagonal wire diamond weave
+  ctx.strokeStyle = 'rgba(203,213,225,0.68)';
+  ctx.lineWidth = 2.0;
+  const step = 16;
+  for (let i = -h; i <= w + h; i += step) {
+    ctx.beginPath();
+    ctx.moveTo(i, 0);
+    ctx.lineTo(i + h, h);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(i, h);
+    ctx.lineTo(i + h, 0);
+    ctx.stroke();
+  }
+
+  // Heavy horizontal braided steel tension cables
+  ctx.fillStyle = 'rgba(226,232,240,0.88)';
+  for (const cy of [4, 34, 64, 94, 122]) {
+    ctx.fillRect(0, cy, w, cy === 4 || cy === 122 ? 4 : 2.5);
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.repeat.set(3, 1);
+  tex.anisotropy = Math.min(maxAniso, 4);
+  return tex;
+}
+
+/** Feathered volumetric golden sunbeam / god-ray shaft texture for sunlight slicing through trees. */
+export function createSunbeamTexture(): THREE.CanvasTexture {
+  const w = 128;
+  const h = 256;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, w, h);
+
+  // Tapered vertical brightness fade (bright near canopy opening, dissolving softly near asphalt)
+  const vGrad = ctx.createLinearGradient(0, 0, 0, h);
+  vGrad.addColorStop(0, 'rgba(255,236,179,0)');
+  vGrad.addColorStop(0.16, 'rgba(255,226,150,0.42)');
+  vGrad.addColorStop(0.52, 'rgba(255,214,122,0.22)');
+  vGrad.addColorStop(0.88, 'rgba(255,204,102,0.06)');
+  vGrad.addColorStop(1, 'rgba(255,204,102,0)');
+  ctx.fillStyle = vGrad;
+  ctx.fillRect(0, 0, w, h);
+
+  // Soft horizontal falloff + subtle dappled ray striations through leaves
+  ctx.globalCompositeOperation = 'destination-in';
+  const hGrad = ctx.createLinearGradient(0, 0, w, 0);
+  hGrad.addColorStop(0, 'rgba(255,255,255,0)');
+  hGrad.addColorStop(0.24, 'rgba(255,255,255,0.62)');
+  hGrad.addColorStop(0.42, 'rgba(255,255,255,1.0)');
+  hGrad.addColorStop(0.54, 'rgba(255,255,255,0.52)');
+  hGrad.addColorStop(0.68, 'rgba(255,255,255,0.92)');
+  hGrad.addColorStop(0.82, 'rgba(255,255,255,0.34)');
+  hGrad.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = hGrad;
+  ctx.fillRect(0, 0, w, h);
+  ctx.globalCompositeOperation = 'source-over';
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/** Crisp painted autumn/forest leaf silhouette sprite for swirling slipstream trackside leaves. */
+export function createLeafTexture(): THREE.CanvasTexture {
+  const s = 64;
+  const c = document.createElement('canvas');
+  c.width = s;
+  c.height = s;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, s, s);
+  ctx.translate(s * 0.5, s * 0.5);
+
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.moveTo(0, -24);
+  ctx.bezierCurveTo(18, -14, 22, 6, 0, 22);
+  ctx.bezierCurveTo(-22, 6, -18, -14, 0, -24);
+  ctx.closePath();
+  ctx.fill();
+
+  // Delicate center vein shadow for natural depth
+  ctx.strokeStyle = 'rgba(0,0,0,0.22)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(0, -18);
+  ctx.lineTo(0, 24);
+  ctx.stroke();
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/** Procedural equirectangular sky + sun disc + forest canopy reflection map for mirror-gloss F1 paint. */
+export function createSkyCanopyEnvTexture(opts: {
+  skyTop: string;
+  skyHorizon: string;
+  sunColor: string;
+  isNight: boolean;
+  isWet: boolean;
+  sunPos: [number, number, number];
+}): THREE.CanvasTexture {
+  const w = 512;
+  const h = 256;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d')!;
+
+  // 1. Rich sky-to-horizon-to-asphalt bounce gradient
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0.0, opts.isWet && !opts.isNight ? '#2c3d4f' : opts.skyTop);
+  grad.addColorStop(0.42, opts.isWet && !opts.isNight ? '#647687' : opts.skyHorizon);
+  grad.addColorStop(0.51, opts.isNight ? '#122238' : '#2a382c'); // canopy reflection band!
+  grad.addColorStop(0.58, opts.isNight ? '#0e1624' : '#3a4248');
+  grad.addColorStop(1.0, opts.isNight ? '#060a12' : '#1f252b');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  // 2. Soft sky highlight cloud bands reflecting across curved carbon/clearcoat bodywork
+  const rand = seededRand(4412);
+  ctx.fillStyle = opts.isNight ? 'rgba(56,189,248,0.08)' : 'rgba(255,255,255,0.22)';
+  for (let i = 0; i < 18; i++) {
+    const cx = rand() * w;
+    const cy = 22 + rand() * 78;
+    const rx = 28 + rand() * 68;
+    const ry = 6 + rand() * 14;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 3. Blazing sun disc (or bright overhead stadium/moon reflection strips at night)
+  const dirX = opts.sunPos[0];
+  const dirY = Math.max(0.08, opts.sunPos[1]);
+  const dirZ = opts.sunPos[2];
+  const len = Math.hypot(dirX, dirY, dirZ) || 1;
+  const azim = Math.atan2(dirZ, dirX);
+  const elev = Math.asin(Math.min(0.95, Math.max(-0.5, dirY / len)));
+  const sx = ((azim / (Math.PI * 2)) + 0.5) * w;
+  const sy = (0.5 - elev / Math.PI) * h;
+
+  if (!opts.isNight) {
+    const sunHalo = ctx.createRadialGradient(sx, sy, 3, sx, sy, 58);
+    sunHalo.addColorStop(0, '#ffffff');
+    sunHalo.addColorStop(0.16, opts.sunColor);
+    sunHalo.addColorStop(0.45, 'rgba(255,205,130,0.34)');
+    sunHalo.addColorStop(1, 'rgba(255,205,130,0)');
+    ctx.fillStyle = sunHalo;
+    ctx.beginPath();
+    ctx.arc(sx, sy, 58, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    // Crisp stadium floodlight specular ribbons for mirror-gloss night bodywork
+    for (let i = 0; i < 6; i++) {
+      const fx = ((i + 0.5) / 6) * w;
+      const g = ctx.createRadialGradient(fx, 62, 2, fx, 62, 34);
+      g.addColorStop(0, 'rgba(240,249,255,0.92)');
+      g.addColorStop(0.35, 'rgba(125,211,252,0.36)');
+      g.addColorStop(1, 'rgba(14,165,233,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.ellipse(fx, 62, 38, 12, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // 4. Sculpted dark forest canopy & skyline silhouette band right along horizon
+  ctx.fillStyle = opts.isNight ? '#0a1322' : '#1b3120';
+  ctx.beginPath();
+  ctx.moveTo(0, h * 0.54);
+  for (let x = 0; x <= w; x += 8) {
+    const bump =
+      Math.sin(x * 0.085) * 6 +
+      Math.sin(x * 0.21 + 1.3) * 4 +
+      (opts.isNight ? (x % 32 < 16 ? -10 : 2) : 0);
+    ctx.lineTo(x, h * 0.495 + bump);
+  }
+  ctx.lineTo(w, h * 0.55);
+  ctx.closePath();
+  ctx.fill();
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.mapping = THREE.EquirectangularReflectionMapping;
+  return tex;
+}

@@ -339,26 +339,27 @@ export const TeamLogo: React.FC<TeamLogoProps> = ({ teamId, className = 'w-6 h-6
         </svg>
       );
 
-    case 'valkyrie': // Valkyrie GP — layered cyber-cyan faceted wing V
+    case 'valkyrie': // Valkyrie GP — layered emerald-green to cobalt-blue faceted wing V
     default:
       return (
         <svg viewBox="0 0 40 40" className={className} aria-hidden="true">
           <defs>
-            <linearGradient id={`${uid}-val-cyan`} x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stopColor="#67e8f9" />
-              <stop offset="50%" stopColor="#00e5ff" />
-              <stop offset="100%" stopColor="#0284c7" />
+            <linearGradient id={`${uid}-val-gb`} x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor="#34f58c" />
+              <stop offset="48%" stopColor="#00a859" />
+              <stop offset="78%" stopColor="#0284c7" />
+              <stop offset="100%" stopColor="#0b3b8c" />
             </linearGradient>
           </defs>
           <path
             d="M4.5 9.5l15.5 22.5L35.5 9.5h-6.8L20 22.4 11.3 9.5H4.5z"
-            fill={`url(#${uid}-val-cyan)`}
-            stroke="#083344"
+            fill={`url(#${uid}-val-gb)`}
+            stroke="#052e2b"
             strokeWidth="1.2"
             strokeLinejoin="round"
           />
           <path d="M13 9.5l7 10 7-10H13z" fill="#f8fafc" opacity="0.92" />
-          <path d="M20 22.4l-8.7-12.9h3.4L20 17.6z" fill="#e0f2fe" opacity="0.55" />
+          <path d="M20 22.4l-8.7-12.9h3.4L20 17.6z" fill="#a7f3d0" opacity="0.58" />
         </svg>
       );
   }

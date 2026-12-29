@@ -163,8 +163,8 @@ test('computeSlopeAngles yields negative pitch uphill, positive pitch downhill, 
   assert.ok(sidewaysRight.groundRoll > 0.15, `expected left side up (positive roll), got ${sidewaysRight.groundRoll}`);
 });
 
-test('Monaco, Silverstone, Suzuka, Spa, and Interlagos inner and outer barriers never fold backward on any corner', () => {
-  for (const id of ['monaco', 'silverstone', 'suzuka', 'spa', 'interlagos'] as const) {
+test('Monaco, Silverstone, Suzuka, Spa, Interlagos, and Montreal inner and outer barriers never fold backward on any corner', () => {
+  for (const id of ['monaco', 'silverstone', 'suzuka', 'spa', 'interlagos', 'montreal'] as const) {
     const circuit = CIRCUITS.find((c) => c.id === id);
     assert.ok(circuit, `Expected ${id} circuit`);
     const track = buildTrackData(circuit);

@@ -43,6 +43,14 @@ export function saveBestLap(
   return { records, isNewRecord };
 }
 
+export function saveRecordsMap(records: RecordsMap): void {
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(records));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 export function loadCustomLiveries(): CustomLiveriesMap {
   try {
     const raw = window.localStorage.getItem(LIVERY_STORAGE_KEY);
