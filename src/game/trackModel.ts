@@ -5,7 +5,6 @@ import { WeatherMode } from './types';
 import {
   createAsphaltTextures,
   createBarkTexture,
-  createBarrierBumpTexture,
   createBarrierTexture,
   createCatchFenceTexture,
   createCheckeredLineTexture,
@@ -13,7 +12,6 @@ import {
   createCrowdTexture,
   createFoliageTexture,
   createGroundTexture,
-  createKerbBumpTexture,
   createKerbTexture,
   createMonacoBarrierTexture,
   createPitFacadeTexture,
@@ -32,6 +30,17 @@ import { buildInterlagosEnvironment } from './interlagosScene';
 import { buildMontrealEnvironment, isInsideMontrealWater } from './montrealScene';
 import { buildMonzaEnvironment } from './monzaScene';
 import { buildSingaporeEnvironment } from './singaporeScene';
+import { buildMugelloEnvironment } from './mugelloScene';
+import { buildNurburgringEnvironment } from './nurburgringScene';
+import { isNurburgringId } from './nurburgringLayouts';
+import { createVolumetricSkyMaterial } from './volumetricSky';
+import {
+  createAsphaltNormalMap,
+  createBarrierNormalMap,
+  createConcretePbrMaps,
+  createKerbNormalMap,
+  heightCanvasToNormalTexture,
+} from './pbrMaterials';
 
 export interface BuiltTrackScene {
   group: THREE.Group;
@@ -45,6 +54,8 @@ export interface BuiltTrackScene {
     cloudOpacity: { value: number };
     time: { value: number };
     sunbreak: { value: number };
+    cloudSteps?: { value: number };
+    cloudQuality?: { value: number };
   };
   dispose: () => void;
 }
@@ -274,7 +285,15 @@ export function buildTrackEnvironment(
   weather: WeatherMode,
   maxAniso: number,
   receiveShadow: boolean,
-  options?: { isNight?: boolean; neonHex?: string; sunPos?: [number, number, number]; sunColor?: string; isGoldenHour?: boolean }
+  options?: {
+    isNight?: boolean;
+    neonHex?: string;
+    sunPos?: [number, number, number];
+    sunColor?: string;
+    isGoldenHour?: boolean;
+    cloudSteps?: number;
+    cloudQuality?: 0 | 1 | 2;
+  }
 ): BuiltTrackScene {
   const group = new THREE.Group();
   const disposables: Array<{ dispose: () => void }> = [];
@@ -301,58 +320,15 @@ export function buildTrackEnvironment(
 
   const skyGeo = trackD(new THREE.SphereGeometry(1950, 32, 20));
   const skyMat = trackD(
-    new THREE.ShaderMaterial({
-      side: THREE.BackSide,
-      depthWrite: false,
-      fog: false,
-      uniforms: {
-        topColor: { value: skyTopColor },
-        bottomColor: { value: skyHorizColor },
-        sunDir: { value: new THREE.Vector3(...biome.sunPos).normalize() },
-        sunColor: { value: new THREE.Color(isWet ? '#cbd5e1' : biome.sunColor) },
-        cloudOpacity: { value: isWet ? 0.56 : weather === 'overcast' ? 0.42 : 0.22 },
-        time: { value: 0 },
-        sunbreak: { value: 0 },
-      },
-      vertexShader: `
-        varying vec3 vWorldDir;
-        void main() {
-          vec4 wp = modelMatrix * vec4(position, 1.0);
-          vWorldDir = normalize(position);
-          gl_Position = projectionMatrix * viewMatrix * wp;
-        }
-      `,
-      fragmentShader: `
-        uniform vec3 topColor;
-        uniform vec3 bottomColor;
-        uniform vec3 sunDir;
-        uniform vec3 sunColor;
-        uniform float cloudOpacity;
-        uniform float time;
-        uniform float sunbreak;
-        varying vec3 vWorldDir;
-        void main() {
-          vec3 d = normalize(vWorldDir);
-          float h = clamp(d.y * 1.15 + 0.08, 0.0, 1.0);
-          vec3 col = mix(bottomColor, topColor, pow(h, 0.85));
-          // Layered drifting clouds (thick overcast rolls in wet mode, parting briefly on sunbreaks!)
-          float drift = time * 0.025;
-          float c1 = sin((d.x + drift) * 7.2 + d.z * 4.2) * sin((d.z - drift * 0.6) * 9.0 - d.x * 2.8);
-          float c2 = sin((d.x - drift * 0.4) * 14.0 - d.z * 11.0 + 1.2) * cos((d.z + drift * 0.5) * 15.5 + d.x * 5.8);
-          float cloudVal = max(0.0, c1 * 0.62 + c2 * 0.38 + 0.18 - sunbreak * 0.14);
-          float cloudMask = smoothstep(0.02, 0.22, d.y) * smoothstep(0.95, 0.22, d.y) * smoothstep(0.18, 0.68, cloudVal);
-          vec3 darkCloud = mix(vec3(0.24, 0.29, 0.36), vec3(0.84, 0.88, 0.92), smoothstep(0.2, 0.95, d.y));
-          vec3 brightCloud = mix(vec3(0.96, 0.97, 0.99), sunColor, 0.18 + sunbreak * 0.22);
-          vec3 cloudCol = mix(brightCloud, darkCloud, clamp((cloudOpacity - 0.25) * 2.2, 0.0, 0.85));
-          col = mix(col, cloudCol, cloudMask * cloudOpacity);
-          // Silver-gold sunbreak rim glow peeking through parting clouds
-          float sunDot = max(dot(d, sunDir), 0.0);
-          float breakGlow = 1.0 + sunbreak * 1.9;
-          col += sunColor * pow(sunDot, 16.0) * 0.36 * breakGlow;
-          col += sunColor * pow(sunDot, 96.0) * (0.45 + sunbreak * 0.9);
-          gl_FragColor = vec4(col, 1.0);
-        }
-      `,
+    createVolumetricSkyMaterial({
+      topColor: skyTopColor,
+      bottomColor: skyHorizColor,
+      sunDir: new THREE.Vector3(...biome.sunPos).normalize(),
+      sunColor: new THREE.Color(isWet ? '#cbd5e1' : biome.sunColor),
+      cloudOpacity: isWet ? 0.56 : weather === 'overcast' ? 0.42 : 0.24,
+      cloudSteps: options?.cloudSteps,
+      cloudQuality: options?.cloudQuality,
+      isSoftwareGl: !receiveShadow,
     })
   );
   group.add(new THREE.Mesh(skyGeo, skyMat));
@@ -365,17 +341,38 @@ export function buildTrackEnvironment(
   const isSpa = circuit.id === 'spa';
   const isInterlagos = circuit.id === 'interlagos';
   const isMontreal = circuit.id === 'montreal';
+  const isMugello = circuit.id === 'mugello';
+  const isNurburgring = isNurburgringId(circuit.id);
+  const isNurburgringLong =
+    circuit.id === 'nurburgring_nordschleife' ||
+    circuit.id === 'nurburgring_combined' ||
+    circuit.id === 'nurburgring_gesamtstrecke';
   const minTrackY = samples.reduce((m, s) => Math.min(m, s.y), 0);
   const spaGroundY = Math.min(-0.45, minTrackY - 0.85);
 
   // 2. Vast Surrounding Terrain Ground Plane (skipped for Monaco & Montreal so surrounding sea/river & sculpted islands show cleanly!)
   if (!isMonaco && !isMontreal) {
+    let groundSize = 3800;
+    let groundCenterX = 110;
+    let groundCenterZ = 0;
+    if (isNurburgring) {
+      let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+      for (const s of samples) {
+        if (s.x < minX) minX = s.x;
+        if (s.x > maxX) maxX = s.x;
+        if (s.z < minZ) minZ = s.z;
+        if (s.z > maxZ) maxZ = s.z;
+      }
+      groundCenterX = (minX + maxX) * 0.5;
+      groundCenterZ = (minZ + maxZ) * 0.5;
+      groundSize = Math.max(3800, Math.max(maxX - minX, maxZ - minZ) * 2.15 + 1400);
+    }
     const groundTex = trackD(
       isSilverstone
         ? createSilverstoneGroundTexture(maxAniso, biome.groundColor, biome.groundAccent)
         : createGroundTexture(maxAniso, biome.groundColor, biome.groundAccent)
     );
-    const groundGeo = trackD(new THREE.PlaneGeometry(3800, 3800));
+    const groundGeo = trackD(new THREE.PlaneGeometry(groundSize, groundSize));
     groundGeo.rotateX(-Math.PI / 2);
     const groundMat = trackD(
       new THREE.MeshStandardMaterial({
@@ -386,7 +383,11 @@ export function buildTrackEnvironment(
       })
     );
     const groundMesh = new THREE.Mesh(groundGeo, groundMat);
-    groundMesh.position.set(110, isSpa || isInterlagos || isMontreal || isSingapore ? spaGroundY : -0.45, 0);
+    groundMesh.position.set(
+      groundCenterX,
+      isSpa || isInterlagos || isMontreal || isSingapore || isMugello || isNurburgring ? spaGroundY : -0.45,
+      groundCenterZ
+    );
     groundMesh.receiveShadow = receiveShadow;
     group.add(groundMesh);
 
@@ -450,19 +451,25 @@ export function buildTrackEnvironment(
     new THREE.Mesh(trackD(buildRibbonGeometry(track, halfW - 0.05, halfW + sWidth, -0.055, 10)), shoulderMat)
   );
 
-  // 4. High-Resolution Asphalt Road Surface
+  // 4. High-Resolution Asphalt Road Surface with tangent-space PBR normal relief
   const asphaltTex = createAsphaltTextures(maxAniso, biome.asphaltTint, isWet);
   trackD(asphaltTex.map);
   trackD(asphaltTex.bumpMap);
   trackD(asphaltTex.roughnessMap);
+  // In wet mode convert the puddle-smoothed bump canvas directly so standing water pools stay glassy flat
+  const roadNormalMap = trackD(
+    isWet
+      ? heightCanvasToNormalTexture(asphaltTex.bumpMap.image as HTMLCanvasElement, 1.15, maxAniso, 1, 1)
+      : createAsphaltNormalMap(maxAniso, 1, 1)
+  );
   const roadGeo = trackD(buildRibbonGeometry(track, -halfW, halfW, 0.0, 14));
   const roadMat = trackD(
     isWet
       ? new THREE.MeshPhysicalMaterial({
           color: 0xffffff,
           map: asphaltTex.map,
-          bumpMap: asphaltTex.bumpMap,
-          bumpScale: 0.028,
+          normalMap: roadNormalMap,
+          normalScale: new THREE.Vector2(0.32, 0.32),
           roughnessMap: asphaltTex.roughnessMap,
           roughness: 0.24,
           metalness: 0.36,
@@ -475,8 +482,8 @@ export function buildTrackEnvironment(
       : new THREE.MeshStandardMaterial({
           color: 0xffffff,
           map: asphaltTex.map,
-          bumpMap: asphaltTex.bumpMap,
-          bumpScale: 0.06,
+          normalMap: roadNormalMap,
+          normalScale: new THREE.Vector2(0.36, 0.36),
           roughnessMap: asphaltTex.roughnessMap,
           roughness: 0.95,
           metalness: 0.04,
@@ -567,16 +574,16 @@ export function buildTrackEnvironment(
     }
   }
 
-  // 5. Apex Sawtooth Kerbs (ribbed rumble-strip relief bump map on real corners)
+  // 5. Apex Sawtooth Kerbs (ribbed rumble-strip PBR normal map on real corners)
   const kerbTex = trackD(createKerbTexture(maxAniso, biome.kerbA, biome.kerbB));
-  const kerbBumpTex = trackD(createKerbBumpTexture(maxAniso));
+  const kerbNormalMap = trackD(createKerbNormalMap(maxAniso));
   const kerbMat = trackD(
     new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: kerbTex,
-      bumpMap: kerbBumpTex,
-      bumpScale: 0.045,
-      roughness: 0.56,
+      normalMap: kerbNormalMap,
+      normalScale: new THREE.Vector2(0.9, 0.9),
+      roughness: 0.46,
       metalness: 0.06,
       side: THREE.DoubleSide,
       polygonOffset: true,
@@ -602,6 +609,7 @@ export function buildTrackEnvironment(
   group.add(leftKerbs, rightKerbs);
 
   // 6. Outer Safety Barriers (embossed concrete/Tecpro, Monaco red/white Armco, or Silverstone blue/red/white)
+  const isArmcoBarrier = isMonaco || isSilverstone;
   const barrierTex = trackD(
     isMonaco
       ? createMonacoBarrierTexture(maxAniso)
@@ -609,22 +617,23 @@ export function buildTrackEnvironment(
         ? createSilverstoneBarrierTexture(maxAniso)
         : createBarrierTexture(biome.barrierColor, maxAniso)
   );
-  const barrierBumpTex = trackD(createBarrierBumpTexture(maxAniso, isMonaco || isSilverstone));
+  const barrierNormalMap = trackD(createBarrierNormalMap(maxAniso, isArmcoBarrier));
   const barrierMat = trackD(
     new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: barrierTex,
-      bumpMap: barrierBumpTex,
-      bumpScale: isMonaco || isSilverstone ? 0.08 : 0.065,
-      roughness: isMonaco || isSilverstone ? 0.4 : 0.56,
-      metalness: isMonaco || isSilverstone ? 0.46 : 0.24,
+      normalMap: barrierNormalMap,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughness: isArmcoBarrier ? 0.38 : 0.56,
+      metalness: isArmcoBarrier ? 0.48 : 0.24,
       side: THREE.DoubleSide,
     })
   );
-  group.add(
-    new THREE.Mesh(trackD(buildWallGeometry(track, -wallDist, 1.35)), barrierMat),
-    new THREE.Mesh(trackD(buildWallGeometry(track, wallDist, 1.35)), barrierMat)
-  );
+  const leftBarrier = new THREE.Mesh(trackD(buildWallGeometry(track, -wallDist, 1.35)), barrierMat);
+  const rightBarrier = new THREE.Mesh(trackD(buildWallGeometry(track, wallDist, 1.35)), barrierMat);
+  leftBarrier.receiveShadow = receiveShadow;
+  rightBarrier.receiveShadow = receiveShadow;
+  group.add(leftBarrier, rightBarrier);
   // Low concrete/steel base plinth kick-rail anchoring every barrier flush into the apron
   const plinthMat = trackD(
     new THREE.MeshStandardMaterial({
@@ -706,7 +715,40 @@ export function buildTrackEnvironment(
     new THREE.Mesh(trackD(buildWallGeometry(track, wallDist + 0.26, 3.94, 3.83)), fenceRailMat)
   );
 
-  // 7. Checkered Start/Finish Line & Starting Grid Slots
+  // 7. Checkered Start/Finish Line & Starting Grid Slots (exact slope- & heading-aligned quads!)
+  const makeTrackAlignedQuad = (
+    sample: typeof samples[number],
+    latCenter: number,
+    fwdOffset: number,
+    width: number,
+    length: number,
+    yLift: number
+  ): THREE.BufferGeometry => {
+    const hw = width * 0.5;
+    const hl = length * 0.5;
+    const cx = sample.x + sample.rx * latCenter + sample.tx * fwdOffset;
+    const cy = sample.y + sample.ty * fwdOffset + yLift;
+    const cz = sample.z + sample.rz * latCenter + sample.tz * fwdOffset;
+    const p = (lx: number, lz: number): [number, number, number] => [
+      cx + sample.rx * lx + sample.tx * lz,
+      cy + sample.ty * lz,
+      cz + sample.rz * lx + sample.tz * lz,
+    ];
+    const v0 = p(-hw, -hl);
+    const v1 = p(hw, -hl);
+    const v2 = p(-hw, hl);
+    const v3 = p(hw, hl);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute(
+      'position',
+      new THREE.Float32BufferAttribute([...v0, ...v1, ...v2, ...v3], 3)
+    );
+    g.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 1, 1], 2));
+    g.setIndex([0, 2, 1, 1, 2, 3]);
+    g.computeVertexNormals();
+    return trackD(g);
+  };
+
   const s0 = samples[0];
   const finishTex = trackD(createCheckeredLineTexture(maxAniso));
   const finishMat = trackD(
@@ -714,21 +756,25 @@ export function buildTrackEnvironment(
       color: 0xffffff,
       map: finishTex,
       roughness: 0.72,
+      side: THREE.DoubleSide,
       polygonOffset: true,
-      polygonOffsetFactor: -2,
+      polygonOffsetFactor: -3,
     })
   );
-  const finishLine = new THREE.Mesh(trackD(new THREE.PlaneGeometry(circuit.trackWidth - 0.8, 3.2)), finishMat);
-  finishLine.rotation.x = -Math.PI / 2;
-  finishLine.rotation.z = -s0.heading;
-  finishLine.position.set(s0.x, s0.y + 0.025, s0.z);
+  const finishLine = new THREE.Mesh(
+    makeTrackAlignedQuad(s0, 0, 0, circuit.trackWidth - 0.8, 3.2, 0.032),
+    finishMat
+  );
   group.add(finishLine);
 
   const gridLineMat = trackD(
-    new THREE.MeshBasicMaterial({ color: 0xf1f5f9, polygonOffset: true, polygonOffsetFactor: -2 })
+    new THREE.MeshBasicMaterial({
+      color: 0xf1f5f9,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+    })
   );
-  const slotBarGeo = trackD(new THREE.PlaneGeometry(2.6, 0.22));
-  const slotSideGeo = trackD(new THREE.PlaneGeometry(0.22, 1.6));
   for (let slot = 0; slot < 8; slot++) {
     const row = Math.floor(slot / 2);
     const col = slot % 2 === 0 ? -1 : 1;
@@ -737,20 +783,11 @@ export function buildTrackEnvironment(
     const idx = Math.floor(tSlot * samples.length) % samples.length;
     const ss = samples[idx];
     const side = col * Math.min(3.4, circuit.trackWidth * 0.24);
-    const boxGroup = new THREE.Group();
-    boxGroup.position.set(ss.x + ss.rx * side, ss.y + 0.025, ss.z + ss.rz * side);
-    boxGroup.rotation.y = ss.heading;
-    const frontBar = new THREE.Mesh(slotBarGeo, gridLineMat);
-    frontBar.rotation.x = -Math.PI / 2;
-    frontBar.position.set(0, 0, 2.55);
-    boxGroup.add(frontBar);
-    for (const sideS of [-1, 1]) {
-      const sb = new THREE.Mesh(slotSideGeo, gridLineMat);
-      sb.rotation.x = -Math.PI / 2;
-      sb.position.set(sideS * 1.2, 0, 1.75);
-      boxGroup.add(sb);
-    }
-    group.add(boxGroup);
+    group.add(
+      new THREE.Mesh(makeTrackAlignedQuad(ss, side, 2.55, 2.6, 0.24, 0.032), gridLineMat),
+      new THREE.Mesh(makeTrackAlignedQuad(ss, side - 1.2, 1.75, 0.24, 1.65, 0.032), gridLineMat),
+      new THREE.Mesh(makeTrackAlignedQuad(ss, side + 1.2, 1.75, 0.24, 1.65, 0.032), gridLineMat)
+    );
   }
 
   // 8. Start/Finish Gantry Bridge + 5 Glowing Starting Lights (left-to-right from driver POV!)
@@ -772,7 +809,18 @@ export function buildTrackEnvironment(
               ? createSponsorBoardTexture('SÃO PAULO GP', '#012169', '#fedd00', '#009739', maxAniso, 'INTERLAGOS')
               : isMontreal
                 ? createSponsorBoardTexture('GRAND PRIX DU CANADA', '#0f172a', '#ffffff', '#d91f26', maxAniso, 'CIRCUIT GILLES-VILLENEUVE')
-                : createSponsorBoardTexture('APEX CORSA GP', '#0f172a', '#ffffff', '#e10600', maxAniso)
+                : isMugello
+                  ? createSponsorBoardTexture('TUSCAN GP · MUGELLO', '#991b1b', '#ffffff', '#008c45', maxAniso, 'AUTODROMO INTERNAZIONALE DEL MUGELLO')
+                  : isNurburgring
+                    ? createSponsorBoardTexture(
+                        circuit.shortName.toUpperCase(),
+                        '#0f172a',
+                        '#ffffff',
+                        '#dc2626',
+                        maxAniso,
+                        circuit.name.toUpperCase()
+                      )
+                    : createSponsorBoardTexture('APEX CORSA GP', '#0f172a', '#ffffff', '#e10600', maxAniso)
   );
   const gantryBannerMat = trackD(new THREE.MeshStandardMaterial({ color: 0xffffff, map: gantryBannerTex, roughness: 0.4 }));
 
@@ -905,8 +953,21 @@ export function buildTrackEnvironment(
   const crowdTex = trackD(createCrowdTexture(maxAniso));
   crowdTex.repeat.set(3, 1);
   const seatBackMat = trackD(new THREE.MeshStandardMaterial({ color: 0xffffff, map: crowdTex, roughness: 0.86 }));
-  const roofMat = trackD(new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.4, metalness: 0.3 }));
-  const concreteMat = trackD(new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.78 }));
+  const concretePbr = createConcretePbrMaps(maxAniso, 2, 2);
+  trackD(concretePbr.normalMap);
+  trackD(concretePbr.roughnessMap);
+  const roofMat = trackD(new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.36, metalness: 0.34, envMapIntensity: 0.9 }));
+  const concreteMat = trackD(
+    new THREE.MeshStandardMaterial({
+      color: 0x3b495c,
+      normalMap: concretePbr.normalMap,
+      normalScale: new THREE.Vector2(0.8, 0.8),
+      roughnessMap: concretePbr.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.06,
+      envMapIntensity: 0.85,
+    })
+  );
   const aisleMat = trackD(new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.84 }));
   const railMat = trackD(new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.35, metalness: 0.7 }));
   const darkRecessMat = trackD(new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.85 }));
@@ -939,7 +1000,11 @@ export function buildTrackEnvironment(
             ? [0x009739, 0xfedd00, 0x012169, 0xf8fafc, 0x10b981, 0xfacc15, 0x00d2be, 0xff8000, 0x1d4ed8, 0x16a34a]
             : isMontreal
               ? [0xd91f26, 0xf8fafc, 0x991b1b, 0x0f172a, 0xff8000, 0x00d2be, 0x1d4ed8, 0xef4444, 0xfacc15, 0xe2e8f0]
-              : [0xdc2626, 0xff8000, 0x1e3a8a, 0x00d2be, 0xf8fafc, 0xfacc15, 0x10b981, 0x1f2937, 0x3b82f6, 0x991b1b];
+              : isMugello
+                ? [0xcd212a, 0x008c45, 0xf8fafc, 0xdc2626, 0xb91c1c, 0x0f172a, 0xfacc15, 0x16a34a, 0x991b1b, 0xe2e8f0]
+                : isNurburgring
+                  ? [0x111827, 0xdc2626, 0xfacc15, 0xf8fafc, 0x334155, 0xb91c1c, 0xeab308, 0x0f172a, 0x00d2be, 0x94a3b8]
+                  : [0xdc2626, 0xff8000, 0x1e3a8a, 0x00d2be, 0xf8fafc, 0xfacc15, 0x10b981, 0x1f2937, 0x3b82f6, 0x991b1b];
   const skinPalette = [0xf5d0b5, 0xe8b895, 0xd19a72, 0xb0754d, 0x7c4f33, 0xf2c9a6, 0xdfaa84];
   const capHairPalette = [0x111827, 0x3f2a1d, 0x6b4226, 0xd4a359, 0x9ca3af, 0xdc2626, 0x00d2be, 0xff8000, 0x0c46c4, 0xf8fafc];
   const flagPalette = isSilverstone
@@ -954,7 +1019,11 @@ export function buildTrackEnvironment(
             ? [0x009739, 0xfedd00, 0x012169, 0xf8fafc, 0x00d2be]
             : isMontreal
               ? [0xd91f26, 0xf8fafc, 0x991b1b, 0xff8000, 0x00d2be]
-              : [0xdc2626, 0xfacc15, 0xff8000, 0x00d2be, 0x3b82f6];
+              : isMugello
+                ? [0xcd212a, 0xf8fafc, 0x008c45, 0xfacc15]
+                : isNurburgring
+                  ? [0x111827, 0xdc2626, 0xfacc15, 0xf8fafc]
+                  : [0xdc2626, 0xfacc15, 0xff8000, 0x00d2be, 0x3b82f6];
   const fasciaRedMat = trackD(new THREE.MeshStandardMaterial({ color: 0xe10600, roughness: 0.42 }));
 
   const addGrandstand = (preferredT: number, sideSign: 1 | -1, length: number) => {
@@ -1073,9 +1142,14 @@ export function buildTrackEnvironment(
       steelParts.push(colGeo);
     }
 
+    const concreteMesh = new THREE.Mesh(trackD(mergeNormalized(concreteParts)), concreteMat);
+    concreteMesh.castShadow = receiveShadow;
+    concreteMesh.receiveShadow = receiveShadow;
+    const seatMesh = new THREE.Mesh(trackD(mergeNormalized(seatParts)), seatBackMat);
+    seatMesh.receiveShadow = receiveShadow;
     g.add(
-      new THREE.Mesh(trackD(mergeNormalized(concreteParts)), concreteMat),
-      new THREE.Mesh(trackD(mergeNormalized(seatParts)), seatBackMat),
+      concreteMesh,
+      seatMesh,
       new THREE.Mesh(trackD(mergeNormalized(railParts)), railMat),
       new THREE.Mesh(trackD(mergeNormalized(aisleParts)), aisleMat),
       new THREE.Mesh(trackD(mergeNormalized(steelParts)), steelMat)
@@ -1085,11 +1159,14 @@ export function buildTrackEnvironment(
     const roof = new THREE.Mesh(trackD(new THREE.BoxGeometry(11.8, 0.55, length + 1.4)), roofMat);
     roof.position.set(-1.6, 10.4, 0);
     roof.rotation.z = -0.1;
+    roof.castShadow = receiveShadow;
+    roof.receiveShadow = receiveShadow;
     g.add(roof);
 
     // Red motorsport roof fascia strip facing the track
     const fascia = new THREE.Mesh(trackD(new THREE.BoxGeometry(0.35, 0.85, length + 1.4)), fasciaRedMat);
     fascia.position.set(4.15, 9.85, 0);
+    fascia.castShadow = receiveShadow;
     g.add(fascia);
 
     group.add(g);
@@ -1239,6 +1316,8 @@ export function buildTrackEnvironment(
 
   const pitMain = new THREE.Mesh(trackD(new THREE.BoxGeometry(11, 8.2, pitLen)), concreteMat);
   pitMain.position.set(-0.5, 4.1, 0);
+  pitMain.castShadow = receiveShadow;
+  pitMain.receiveShadow = receiveShadow;
   pitGroup.add(pitMain);
 
   // Recessed dark garage bays with glowing team-color LED fascia headers facing +X (toward track!)
@@ -1288,6 +1367,8 @@ export function buildTrackEnvironment(
 
   const pitOverhang = new THREE.Mesh(trackD(new THREE.BoxGeometry(13.0, 0.65, pitLen + 1.8)), roofMat);
   pitOverhang.position.set(0.15, 8.15, 0);
+  pitOverhang.castShadow = receiveShadow;
+  pitOverhang.receiveShadow = receiveShadow;
   pitGroup.add(pitOverhang);
 
   const pitFascia = new THREE.Mesh(
@@ -1310,12 +1391,16 @@ export function buildTrackEnvironment(
               ? 'INTERLAGOS PADDOCK'
               : isMontreal
                 ? 'MONTRÉAL PADDOCK CLUB'
-                : isSilverstone
-                  ? 'SILVERSTONE PADDOCK'
-                  : 'APEX PADDOCK CLUB',
+                : isMugello
+                  ? 'MUGELLO PADDOCK CLUB'
+                  : isNurburgring
+                    ? 'NÜRBURGRING PADDOCK'
+                    : isSilverstone
+                      ? 'SILVERSTONE PADDOCK'
+                      : 'APEX PADDOCK CLUB',
       '#0b1018',
       '#f8fafc',
-      isMonaco || isSpa || isInterlagos ? '#facc15' : '#e10600',
+      isMonaco || isSpa || isInterlagos || isNurburgring ? '#facc15' : isMugello ? '#008c45' : '#e10600',
       maxAniso,
       isSuzuka
         ? 'JAPANESE GP HOSPITALITY'
@@ -1325,7 +1410,11 @@ export function buildTrackEnvironment(
             ? 'SÃO PAULO GP HOSPITALITY'
             : isMontreal
               ? 'CANADIAN GP HOSPITALITY'
-              : 'VIP HOSPITALITY'
+              : isMugello
+                ? 'TUSCAN GP HOSPITALITY'
+                : isNurburgring
+                  ? 'EIFEL · GERMANY HOSPITALITY'
+                  : 'VIP HOSPITALITY'
     )
   );
   const paddockSign = new THREE.Mesh(
@@ -1347,12 +1436,16 @@ export function buildTrackEnvironment(
   // Tall Race Control Tower Landmark positioned cleanly behind (-X) at far end of pit garages
   const tower = new THREE.Mesh(trackD(new THREE.BoxGeometry(8.6, 20, 8.6)), concreteMat);
   tower.position.set(-1.8, 10, -24);
+  tower.castShadow = receiveShadow;
+  tower.receiveShadow = receiveShadow;
   pitGroup.add(tower);
   const towerDeck = new THREE.Mesh(trackD(new THREE.BoxGeometry(10.4, 4.2, 10.4)), glassMat);
   towerDeck.position.set(-1.8, 17, -24);
+  towerDeck.castShadow = receiveShadow;
   pitGroup.add(towerDeck);
   const towerRoof = new THREE.Mesh(trackD(new THREE.BoxGeometry(11.6, 0.9, 11.6)), roofMat);
   towerRoof.position.set(-1.8, 19.65, -24);
+  towerRoof.castShadow = receiveShadow;
   pitGroup.add(towerRoof);
 
   // Architectural trim & tinted glass ribbon on the pit building end walls
@@ -1438,12 +1531,34 @@ export function buildTrackEnvironment(
                   { label: 'DHL', bg: '#facc15', fg: '#b91c1c', ac: '#b91c1c', sub: 'OFFICIAL LOGISTICS' },
                   { label: 'QUÉBEC · MTL', bg: '#f8fafc', fg: '#0f172a', ac: '#d91f26', sub: 'ÎLE NOTRE-DAME' },
                 ]
-              : [
-                  { label: 'APEX CORSA', bg: '#0f172a', fg: '#ffffff', ac: '#e10600', sub: 'GRAND PRIX' },
-                  { label: 'CORSA TIRE', bg: '#facc15', fg: '#111827', ac: '#111827', sub: 'P ZERO COMPOUND' },
-                  { label: 'VELOCE AERO', bg: '#1e3a8a', fg: '#ffffff', ac: '#38bdf8', sub: 'WIND TUNNEL LAB' },
-                  { label: 'CHRONO LAB', bg: '#064e3b', fg: '#ecfdf5', ac: '#10b981', sub: 'PRECISION TIMING' },
-                ];
+              : isMugello
+                ? [
+                    { label: 'MUGELLO CIRCUIT', bg: '#991b1b', fg: '#ffffff', ac: '#008c45', sub: 'TOSCANA · ITALIA' },
+                    { label: 'SCUDERIA ROSSA', bg: '#b91c1c', fg: '#ffffff', ac: '#facc15', sub: '1000 GP CELEBRATION' },
+                    { label: 'CORSA P ZERO', bg: '#0b0f17', fg: '#facc15', ac: '#cd212a', sub: 'OFFICIAL TIRE SUPPLIER' },
+                    { label: 'BREMBO RACING', bg: '#7f1d1d', fg: '#ffffff', ac: '#f8fafc', sub: 'OFFICIAL BRAKING SYSTEM' },
+                    { label: 'ROLEX CHRONO', bg: '#064e3b', fg: '#fef3c7', ac: '#f59e0b', sub: 'OFFICIAL TIMEKEEPER' },
+                    { label: 'REGIONE TOSCANA', bg: '#f8fafc', fg: '#0f172a', ac: '#cd212a', sub: 'SCARPERIA · FIRENZE' },
+                    { label: 'VELOCE ENERGY', bg: '#0c1e3e', fg: '#ffffff', ac: '#38bdf8', sub: 'GLOBAL PARTNER' },
+                    { label: 'ARRABBIATA 1 · 2', bg: '#008c45', fg: '#ffffff', ac: '#cd212a', sub: 'AUTODROMO DEL MUGELLO' },
+                  ]
+                : isNurburgring
+                  ? [
+                      { label: 'NÜRBURGRING', bg: '#0f172a', fg: '#ffffff', ac: '#dc2626', sub: 'EIFEL · GERMANY' },
+                      { label: 'GRÜNE HÖLLE', bg: '#064e3b', fg: '#ecfdf5', ac: '#facc15', sub: 'THE GREEN HELL' },
+                      { label: 'ADAC · 24H', bg: '#111827', fg: '#facc15', ac: '#facc15', sub: 'NÜRBURGRING ENDURANCE' },
+                      { label: 'BILSTEIN', bg: '#0c2340', fg: '#facc15', ac: '#38bdf8', sub: 'SUSPENSION PARTNER' },
+                      { label: 'CORSA P ZERO', bg: '#0b0f17', fg: '#facc15', ac: '#dc2626', sub: 'OFFICIAL TIRE SUPPLIER' },
+                      { label: 'BITBURGER 0.0', bg: '#7f1d1d', fg: '#ffffff', ac: '#facc15', sub: 'EIFEL PARTNER' },
+                      { label: 'YOKOHAMA', bg: '#1e293b', fg: '#f8fafc', ac: '#dc2626', sub: 'TRACK PARTNER' },
+                      { label: 'ROLEX CHRONO', bg: '#064e3b', fg: '#fef3c7', ac: '#f59e0b', sub: 'OFFICIAL TIMEKEEPER' },
+                    ]
+                  : [
+                      { label: 'APEX CORSA', bg: '#0f172a', fg: '#ffffff', ac: '#e10600', sub: 'GRAND PRIX' },
+                      { label: 'CORSA TIRE', bg: '#facc15', fg: '#111827', ac: '#111827', sub: 'P ZERO COMPOUND' },
+                      { label: 'VELOCE AERO', bg: '#1e3a8a', fg: '#ffffff', ac: '#38bdf8', sub: 'WIND TUNNEL LAB' },
+                      { label: 'CHRONO LAB', bg: '#064e3b', fg: '#ecfdf5', ac: '#10b981', sub: 'PRECISION TIMING' },
+                    ];
   const sponsorMats = sponsors.map((sp) =>
     trackD(
       new THREE.MeshStandardMaterial({
@@ -1456,9 +1571,10 @@ export function buildTrackEnvironment(
       })
     )
   );
-  const denseSponsors = isMonaco || isSilverstone || isSuzuka || isSpa || isInterlagos || isMontreal;
+  const denseSponsors =
+    isMonaco || isSilverstone || isSuzuka || isSpa || isInterlagos || isMontreal || isMugello || isNurburgring;
   const spanSteps = denseSponsors ? 5 : 4;
-  const stride = denseSponsors ? 10 : 24;
+  const stride = isNurburgringLong ? 26 : denseSponsors ? 10 : 24;
   for (let i = 0; i < samples.length; i += stride) {
     const matIdx = Math.floor(i / stride) % sponsorMats.length;
     if (denseSponsors) {
@@ -1727,10 +1843,43 @@ export function buildTrackEnvironment(
         isInsideBuildingFootprint,
         rand,
       });
+    } else if (isMugello) {
+      buildMugelloEnvironment({
+        track,
+        group,
+        wallDist,
+        maxAniso,
+        weather,
+        isNight,
+        receiveShadow,
+        pitPlacement: pitPl,
+        groundY: spaGroundY,
+        trackD,
+        isTooCloseToTrack,
+        isInsideBuildingFootprint,
+        rand,
+      });
+    } else if (isNurburgring) {
+      buildNurburgringEnvironment({
+        circuitId: circuit.id,
+        track,
+        group,
+        wallDist,
+        maxAniso,
+        weather,
+        isNight,
+        receiveShadow,
+        pitPlacement: pitPl,
+        groundY: spaGroundY,
+        trackD,
+        isTooCloseToTrack,
+        isInsideBuildingFootprint,
+        rand,
+      });
     }
     // Rich multi-part forest & park trees with bark-textured flared trunks, forking limbs, organic stippled crowns & feathered shadows
     const isConifer = biome.scenery === 'forest';
-    const treeCount = isSingapore ? 110 : isConifer ? 560 : biome.scenery === 'park' ? 440 : 360;
+    const treeCount = isSingapore ? 110 : isNurburgringLong ? 220 : isConifer ? 560 : biome.scenery === 'park' ? 440 : 360;
     const isInsideSilverstoneAirfield = (x: number, z: number) =>
       isSilverstone &&
       ((x > 42 && x < 246 && z > -108 && z < 152) || // Main WWII X-runway infield & Lakeside pond

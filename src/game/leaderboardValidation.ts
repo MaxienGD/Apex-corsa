@@ -4,7 +4,7 @@ import { CircuitId, WeatherMode } from './types';
 export const LEADERBOARD_COLLECTION = 'leaderboards';
 export const LEADERBOARD_ENTRIES_SUBCOLLECTION = 'entries';
 export const LEADERBOARD_MIN_LAP_MS = 15000;
-export const LEADERBOARD_MAX_LAP_MS = 600000;
+export const LEADERBOARD_MAX_LAP_MS = 1200000;
 export const LEADERBOARD_MAX_FETCH = 25;
 
 const UID_REGEX = /^[a-zA-Z0-9_\-]+$/;
@@ -20,6 +20,14 @@ const VALID_CIRCUITS = new Set<string>([
   'interlagos',
   'montreal',
   'singapore',
+  'mugello',
+  'nurburgring_gp',
+  'nurburgring_sprint',
+  'nurburgring_nordschleife',
+  'nurburgring_combined',
+  'nurburgring_sudschleife',
+  'nurburgring_betonschleife',
+  'nurburgring_gesamtstrecke',
 ]);
 
 const VALID_WEATHERS = new Set<string>(['dry', 'overcast', 'wet']);

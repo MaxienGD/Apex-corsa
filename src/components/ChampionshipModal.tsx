@@ -12,6 +12,7 @@ import {
 import { CustomLiveriesMap, resolveTeamLivery } from '../game/livery';
 import { formatLapTime } from '../game/physics';
 import { TEAMS, WeatherMode } from '../game/types';
+import { countSeasonPlayerWins, V10_SEASON_WINS_TARGET, V12_SEASON_WINS_TARGET } from '../game/audioSettings';
 
 function buildCircuitSvgPath(circuit: CircuitDef): string {
   const pts = circuit.waypoints;
@@ -87,19 +88,19 @@ export const ChampionshipModal: React.FC<ChampionshipModalProps> = ({
   const activeCircuit = activeRound ? CIRCUITS.find((c) => c.id === activeRound.circuitId) : null;
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/70 p-3">
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/70 p-3 [@media(max-height:520px)]:p-1.5">
       <div
         data-championship-modal="true"
-        className="hud-panel hud-panel-accent rounded-lg w-full max-w-[780px] max-h-[92vh] overflow-hidden flex flex-col"
+        className="hud-panel hud-panel-accent rounded-lg w-full max-w-[780px] max-h-[92vh] [@media(max-height:520px)]:max-h-[96vh] overflow-hidden flex flex-col"
       >
         {/* Header */}
-        <div className="flex items-start justify-between gap-3 px-5 pt-4 pb-3 border-b border-white/10">
+        <div className="flex items-start justify-between gap-3 px-5 pt-4 pb-3 [@media(max-height:520px)]:px-3 [@media(max-height:520px)]:py-2 border-b border-white/10">
           <div className="min-w-0">
             <div className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-widest text-amber-300">
-              <Trophy className="w-3.5 h-3.5" />
-              Apex Corsa World Championship · {completedCount}/{season.rounds.length} Rounds
+              <Trophy className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">Apex Corsa Championship · {completedCount}/{season.rounds.length} Rounds</span>
             </div>
-            <h2 className="font-display italic font-bold text-2xl sm:text-[26px] text-white tracking-wide mt-0.5 uppercase">
+            <h2 className="font-display italic font-bold text-2xl sm:text-[26px] [@media(max-height:520px)]:text-lg text-white tracking-wide mt-0.5 uppercase">
               {complete ? 'Season Final Standings' : 'Championship Standings'}
             </h2>
           </div>
@@ -107,14 +108,40 @@ export const ChampionshipModal: React.FC<ChampionshipModalProps> = ({
             type="button"
             aria-label="Close standings"
             onClick={onClose}
-            className="w-8 h-8 rounded border border-white/15 bg-white/[0.05] hover:bg-white/[0.14] flex items-center justify-center text-slate-200 cursor-pointer shrink-0"
+            className="w-8 h-8 [@media(max-height:520px)]:w-7 [@media(max-height:520px)]:h-7 rounded border border-white/15 bg-white/[0.05] hover:bg-white/[0.14] flex items-center justify-center text-slate-200 cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Scrollable Body */}
-        <div className="flex-1 overflow-y-auto px-5 py-3.5 flex flex-col gap-3.5">
+        <div className="flex-1 overflow-y-auto px-5 py-3.5 [@media(max-height:520px)]:px-3 [@media(max-height:520px)]:py-2 flex flex-col gap-3.5 [@media(max-height:520px)]:gap-2">
+          {/* Season Power Unit Unlock Goals */}
+          {(() => {
+            const wins = countSeasonPlayerWins(season);
+            const v10Done = wins >= V10_SEASON_WINS_TARGET;
+            const v12Done = wins >= V12_SEASON_WINS_TARGET;
+            return (
+              <div className="grid grid-cols-2 gap-2">
+                <div className={`rounded border px-2.5 py-1.5 flex items-center justify-between gap-2 text-[10.5px] ${v10Done ? 'border-emerald-400/40 bg-emerald-500/10 text-emerald-200' : 'border-amber-400/30 bg-amber-500/[0.06] text-amber-100'}`}>
+                  <span className="font-display font-bold uppercase tracking-wider truncate">
+                    V10 · Win {V10_SEASON_WINS_TARGET} Race
+                  </span>
+                  <span className="font-mono-num font-bold shrink-0">
+                    {v10Done ? 'UNLOCKED' : `${wins}/${V10_SEASON_WINS_TARGET}`}
+                  </span>
+                </div>
+                <div className={`rounded border px-2.5 py-1.5 flex items-center justify-between gap-2 text-[10.5px] ${v12Done ? 'border-emerald-400/40 bg-emerald-500/10 text-emerald-200' : 'border-purple-400/30 bg-purple-500/[0.06] text-purple-100'}`}>
+                  <span className="font-display font-bold uppercase tracking-wider truncate">
+                    V12 · Win {V12_SEASON_WINS_TARGET} Races
+                  </span>
+                  <span className="font-mono-num font-bold shrink-0">
+                    {v12Done ? 'UNLOCKED' : `${wins}/${V12_SEASON_WINS_TARGET}`}
+                  </span>
+                </div>
+              </div>
+            );
+          })()}
           {/* Champion Crown Banner */}
           {complete && championDriver && championTeam && (
             <div
@@ -152,8 +179,8 @@ export const ChampionshipModal: React.FC<ChampionshipModalProps> = ({
             </div>
           )}
 
-          {/* 4-Round Calendar Strip */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          {/* Calendar Strip */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 [@media(max-height:520px)]:grid-cols-3 gap-2 [@media(max-height:520px)]:gap-1.5">
             {season.rounds.map((round, idx) => {
               const circuit = CIRCUITS.find((c) => c.id === round.circuitId) ?? CIRCUITS[0];
               const isNext = idx === currentRoundIdx;

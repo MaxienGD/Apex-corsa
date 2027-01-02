@@ -4,9 +4,123 @@
 // regenerative braking drone, ignition-cut upshift cracks, raspy rev-matched
 // downshift barks, lift-off wastegate flutter/chirps, and overrun exhaust pops.
 
+import {
+  AudioSettings,
+  clampAudioSettings,
+  DEFAULT_AUDIO_SETTINGS,
+  EngineType,
+  TurboConfig,
+} from './audioSettings';
+
 export const BG_MUSIC_URL = '/assets/aistudio/ikoliks_aj-upbeat-upbeat-music-628248_3831190f.mp3';
 
 export type EngineProfile = 'w17' | 'standard';
+
+interface EngineAcousticSpec {
+  baseIdle: number;
+  baseRange: number;
+  osc2Ratio: number;
+  osc3Ratio: number;
+  filterBase: number;
+  filterRange: number;
+  filterQ: number;
+  raspBase: number;
+  raspMult: number;
+  iceGainScale: number;
+  mgukScale: number;
+  regenScale: number;
+  shiftBaseFreq: number;
+  shiftPopScale: number;
+  downshiftBaseFreq: number;
+  downshiftPeakFreq: number;
+  popRateMin: number;
+}
+
+const ENGINE_SPECS: Record<EngineType, EngineAcousticSpec> = {
+  v6: {
+    baseIdle: 78,
+    baseRange: 295,
+    osc2Ratio: 1.995,
+    osc3Ratio: 1.498,
+    filterBase: 420,
+    filterRange: 1850,
+    filterQ: 3.2,
+    raspBase: 0.14,
+    raspMult: 1.0,
+    iceGainScale: 1.0,
+    mgukScale: 1.0,
+    regenScale: 1.0,
+    shiftBaseFreq: 210,
+    shiftPopScale: 1.0,
+    downshiftBaseFreq: 120,
+    downshiftPeakFreq: 240,
+    popRateMin: 0.16,
+  },
+  v8: {
+    baseIdle: 108,
+    baseRange: 425,
+    osc2Ratio: 2.002,
+    osc3Ratio: 2.501,
+    filterBase: 640,
+    filterRange: 2550,
+    filterQ: 4.1,
+    raspBase: 0.24,
+    raspMult: 1.25,
+    iceGainScale: 1.04,
+    mgukScale: 0.35,
+    regenScale: 0.4,
+    shiftBaseFreq: 255,
+    shiftPopScale: 1.15,
+    downshiftBaseFreq: 165,
+    downshiftPeakFreq: 355,
+    popRateMin: 0.14,
+  },
+  v10: {
+    baseIdle: 138,
+    baseRange: 545,
+    osc2Ratio: 1.5,
+    osc3Ratio: 2.004,
+    filterBase: 860,
+    filterRange: 3250,
+    filterQ: 4.8,
+    raspBase: 0.31,
+    raspMult: 1.42,
+    iceGainScale: 1.1,
+    mgukScale: 0.18,
+    regenScale: 0.22,
+    shiftBaseFreq: 310,
+    shiftPopScale: 1.28,
+    downshiftBaseFreq: 205,
+    downshiftPeakFreq: 445,
+    popRateMin: 0.11,
+  },
+  v12: {
+    baseIdle: 166,
+    baseRange: 640,
+    osc2Ratio: 1.503,
+    osc3Ratio: 3.002,
+    filterBase: 980,
+    filterRange: 3650,
+    filterQ: 3.9,
+    raspBase: 0.34,
+    raspMult: 1.55,
+    iceGainScale: 1.12,
+    mgukScale: 0.1,
+    regenScale: 0.12,
+    shiftBaseFreq: 355,
+    shiftPopScale: 1.35,
+    downshiftBaseFreq: 235,
+    downshiftPeakFreq: 520,
+    popRateMin: 0.1,
+  },
+};
+
+const TURBO_COUNT_MAP: Record<TurboConfig, 1 | 2 | 3 | 4> = {
+  single: 1,
+  double: 2,
+  triple: 3,
+  quad: 4,
+};
 
 export class F1AudioEngine {
   private ctx: AudioContext | null = null;
@@ -24,9 +138,13 @@ export class F1AudioEngine {
   private engineGain: GainNode | null = null;
   private shiftCutGain: GainNode | null = null;
 
-  // 2026 free-spinning turbocharger (whistle + rush noise)
+  // Free-spinning turbocharger layers (supports Single / Double / Triple / Quad spool harmonics)
   private turboOsc: OscillatorNode | null = null;
+  private turboOsc2: OscillatorNode | null = null;
+  private turboOsc3: OscillatorNode | null = null;
   private turboGain: GainNode | null = null;
+  private turboGain2: GainNode | null = null;
+  private turboGain3: GainNode | null = null;
   private turboNoise: AudioBufferSourceNode | null = null;
   private turboNoiseFilter: BiquadFilterNode | null = null;
   private turboNoiseGain: GainNode | null = null;
@@ -54,6 +172,7 @@ export class F1AudioEngine {
 
   // State tracking for transient lift-off chirps & overrun pops
   private profile: EngineProfile = 'standard';
+  private settings: AudioSettings = { ...DEFAULT_AUDIO_SETTINGS };
   private prevThrottle = 0;
   private prevBrake = 0;
   private boostState = 0;
@@ -88,6 +207,14 @@ export class F1AudioEngine {
 
   public getTeamProfile(): EngineProfile {
     return this.profile;
+  }
+
+  public setAudioSettings(partial: Partial<AudioSettings>): void {
+    this.settings = clampAudioSettings(partial, this.settings);
+  }
+
+  public getAudioSettings(): AudioSettings {
+    return { ...this.settings };
   }
 
   private createDriveCurve(amount: number): Float32Array<ArrayBuffer> {
@@ -193,7 +320,7 @@ export class F1AudioEngine {
       this.engineDrive = engineDrive;
       this.engineGain = engineGain;
 
-      // === 2026 Free-Spinning Turbocharger Whistle + Spool Rush ===
+      // === Free-Spinning Turbocharger Bank (Single / Double / Triple / Quad Whistle + Spool Rush) ===
       const turboOsc = ctx.createOscillator();
       turboOsc.type = 'sine';
       turboOsc.frequency.value = 1600;
@@ -204,6 +331,28 @@ export class F1AudioEngine {
       turboOsc.start();
       this.turboOsc = turboOsc;
       this.turboGain = turboGain;
+
+      const turboOsc2 = ctx.createOscillator();
+      turboOsc2.type = 'triangle';
+      turboOsc2.frequency.value = 2100;
+      const turboGain2 = ctx.createGain();
+      turboGain2.gain.value = 0;
+      turboOsc2.connect(turboGain2);
+      turboGain2.connect(master);
+      turboOsc2.start();
+      this.turboOsc2 = turboOsc2;
+      this.turboGain2 = turboGain2;
+
+      const turboOsc3 = ctx.createOscillator();
+      turboOsc3.type = 'sine';
+      turboOsc3.frequency.value = 2800;
+      const turboGain3 = ctx.createGain();
+      turboGain3.gain.value = 0;
+      turboOsc3.connect(turboGain3);
+      turboGain3.connect(master);
+      turboOsc3.start();
+      this.turboOsc3 = turboOsc3;
+      this.turboGain3 = turboGain3;
 
       const turboNoise = ctx.createBufferSource();
       turboNoise.buffer = buf;
@@ -383,6 +532,8 @@ export class F1AudioEngine {
     const gains = [
       this.engineGain,
       this.turboGain,
+      this.turboGain2,
+      this.turboGain3,
       this.turboNoiseGain,
       this.mgukGain,
       this.regenGain,
@@ -435,14 +586,19 @@ export class F1AudioEngine {
     }
 
     const isW17 = this.profile === 'w17';
+    const spec = ENGINE_SPECS[this.settings.engineType];
+    const pitchMult = this.settings.exhaustPitch;
+    const turboCount = TURBO_COUNT_MAP[this.settings.turboConfig];
+    const turboScale = 1 + (turboCount - 1) * 0.42;
     const clampedRpm = Math.max(0, Math.min(1.08, rpm));
     const clampedThr = Math.max(0, Math.min(1, throttle));
     const clampedBrk = Math.max(0, Math.min(1, brake));
     const clampedSpd = Math.max(0, Math.min(1.15, speedRatio));
 
-    // Smooth free-spinning 2026 turbo boost spool (spools up fast on gas, falls slower off-gas)
+    // Smooth free-spinning turbo boost spool (multi-turbo spools faster and screams louder)
     const targetBoost = clampedThr * (0.45 + clampedRpm * 0.65);
-    const spoolRate = targetBoost > this.boostState ? 0.14 : 0.05;
+    const spoolUp = 0.14 + (turboCount - 1) * 0.035;
+    const spoolRate = targetBoost > this.boostState ? spoolUp : 0.05;
     this.boostState += (targetBoost - this.boostState) * spoolRate;
 
     // Detect sharp lift-off or braking entry for authentic un-baffled wastegate flutter chirp
@@ -450,43 +606,52 @@ export class F1AudioEngine {
     const hardLift = throttleDrop > 0.34 && this.boostState > 0.32;
     const brakeEntry = clampedBrk > 0.35 && this.prevBrake < 0.2 && clampedSpd > 0.22;
     if ((hardLift || brakeEntry) && now - this.lastFlutterTime > 0.38) {
-      this.playWastegateFlutter(Math.min(1, this.boostState + clampedBrk * 0.35));
+      this.playWastegateFlutter(Math.min(1.3, (this.boostState + clampedBrk * 0.35) * (0.85 + turboCount * 0.15)));
       this.lastFlutterTime = now;
     }
 
     // Random raspy exhaust overrun pops while braking / stopping / lifting off at mid-high RPM
     const overrun = (clampedBrk > 0.22 || (clampedThr < 0.08 && clampedSpd > 0.18)) && clampedRpm > 0.28;
-    if (overrun && now - this.lastPopTime > (isW17 ? 0.11 + Math.random() * 0.14 : 0.16 + Math.random() * 0.22)) {
-      this.playOverrunPop(0.32 + clampedBrk * 0.5 + clampedRpm * 0.28);
+    const popIntervalBase = isW17 ? spec.popRateMin * 0.72 : spec.popRateMin;
+    if (overrun && now - this.lastPopTime > popIntervalBase + Math.random() * 0.16) {
+      this.playOverrunPop((0.32 + clampedBrk * 0.5 + clampedRpm * 0.28) * spec.shiftPopScale);
       this.lastPopTime = now;
     }
 
     this.prevThrottle = clampedThr;
     this.prevBrake = clampedBrk;
 
-    // === 1. V6 ICE Pitch & Raw Rasp ===
-    const baseFreq = isW17 ? 84 + clampedRpm * 345 : 78 + clampedRpm * 295;
+    // === 1. ICE Pitch & Raw Rasp (V6 / V8 / V10 / V12 scaled by Exhaust Pitch setting) ===
+    const w17PitchBoost = isW17 ? 1.1 : 1.0;
+    const baseFreq = (spec.baseIdle + clampedRpm * spec.baseRange) * w17PitchBoost * pitchMult;
     this.engineOsc1.frequency.setTargetAtTime(baseFreq, now, 0.024);
-    this.engineOsc2.frequency.setTargetAtTime(baseFreq * (isW17 ? 1.997 : 1.995), now, 0.024);
-    this.engineOsc3.frequency.setTargetAtTime(baseFreq * (isW17 ? 1.502 : 1.498), now, 0.026);
+    this.engineOsc2.frequency.setTargetAtTime(baseFreq * spec.osc2Ratio, now, 0.024);
+    this.engineOsc3.frequency.setTargetAtTime(baseFreq * spec.osc3Ratio, now, 0.026);
 
     const wet = Math.max(0, Math.min(1, wetIntensity));
     const wakeSpray = Math.max(0, Math.min(1, inSpray));
     // Dampen harsh upper exhaust bark slightly under heavy rain so wet acoustics feel thick & muffled
     const wetMuffle = 1 - wet * 0.38;
 
-    const filterCutoff = (isW17
-      ? 520 + clampedRpm * 2550 + clampedThr * 880 - clampedBrk * 280
-      : 420 + clampedRpm * 1850 + clampedThr * 550) * wetMuffle;
+    const filterCutoff =
+      (spec.filterBase + clampedRpm * spec.filterRange + clampedThr * (isW17 ? 880 : 580) - clampedBrk * 240) *
+      (0.85 + pitchMult * 0.18) *
+      wetMuffle;
     this.engineFilter.frequency.setTargetAtTime(Math.max(240, filterCutoff), now, 0.032);
-    this.engineFilter.Q.setTargetAtTime((isW17 ? 4.1 : 3.2) * (1 - wet * 0.25), now, 0.04);
+    this.engineFilter.Q.setTargetAtTime((isW17 ? spec.filterQ + 0.8 : spec.filterQ) * (1 - wet * 0.25), now, 0.04);
 
     if (this.engineRaspFilter && this.engineRaspGain) {
-      this.engineRaspFilter.frequency.setTargetAtTime((680 + clampedRpm * 2200) * (1 - wet * 0.2), now, 0.03);
+      this.engineRaspFilter.frequency.setTargetAtTime(
+        (680 + clampedRpm * 2200) * (0.8 + pitchMult * 0.22) * (1 - wet * 0.2),
+        now,
+        0.03
+      );
       const raspLevel =
-        ((isW17 ? 0.26 : 0.14) + clampedThr * (isW17 ? 0.2 : 0.1) + clampedBrk * (isW17 ? 0.16 : 0.06)) *
+        ((isW17 ? spec.raspBase + 0.12 : spec.raspBase) +
+          clampedThr * (isW17 ? 0.2 : 0.11) * spec.raspMult +
+          clampedBrk * (isW17 ? 0.14 : 0.07)) *
         (1 - wet * 0.32);
-      this.engineRaspGain.gain.setTargetAtTime(raspLevel, now, 0.03);
+      this.engineRaspGain.gain.setTargetAtTime(Math.min(0.65, raspLevel), now, 0.03);
     }
 
     const iceGain =
@@ -494,28 +659,44 @@ export class F1AudioEngine {
         clampedThr * (isW17 ? 0.16 : 0.14) +
         clampedRpm * (isW17 ? 0.095 : 0.08) +
         clampedBrk * 0.045) *
+      spec.iceGainScale *
       (1 - wet * 0.14);
     this.engineGain.gain.setTargetAtTime(iceGain, now, 0.032);
 
-    // === 2. Free-Spinning 2026 Turbo Whistle & Air Spool ===
+    // === 2. Free-Spinning Multi-Turbo Whistle & Air Spool (Single / Double / Triple / Quad) ===
+    const turboBaseFreq = ((isW17 ? 1550 : 1280) + this.boostState * (isW17 ? 3250 : 2100) + clampedRpm * 750) * (0.82 + pitchMult * 0.22);
+    const baseTurboVol = (isW17 ? 0.085 : 0.036) * this.boostState * (0.35 + clampedRpm * 0.65) * Math.min(1.5, turboScale * 0.85);
     if (this.turboOsc && this.turboGain) {
-      const turboFreq = (isW17 ? 1550 : 1280) + this.boostState * (isW17 ? 3250 : 2100) + clampedRpm * 750;
-      const turboVol = (isW17 ? 0.085 : 0.032) * this.boostState * (0.35 + clampedRpm * 0.65);
-      this.turboOsc.frequency.setTargetAtTime(turboFreq, now, 0.038);
-      this.turboGain.gain.setTargetAtTime(turboVol, now, 0.04);
+      this.turboOsc.frequency.setTargetAtTime(turboBaseFreq, now, 0.038);
+      this.turboGain.gain.setTargetAtTime(baseTurboVol, now, 0.04);
+    }
+    if (this.turboOsc2 && this.turboGain2) {
+      const twinActive = turboCount >= 2;
+      const freq2 = turboCount >= 4 ? turboBaseFreq * 1.185 : turboBaseFreq * 1.045;
+      const vol2 = twinActive ? baseTurboVol * (turboCount === 2 ? 0.68 : 0.78) : 0;
+      this.turboOsc2.frequency.setTargetAtTime(freq2, now, 0.036);
+      this.turboGain2.gain.setTargetAtTime(vol2, now, 0.04);
+    }
+    if (this.turboOsc3 && this.turboGain3) {
+      const triActive = turboCount >= 3;
+      const freq3 = turboCount >= 4 ? turboBaseFreq * 1.49 : turboBaseFreq * 1.26;
+      const vol3 = triActive ? baseTurboVol * (turboCount === 3 ? 0.56 : 0.74) : 0;
+      this.turboOsc3.frequency.setTargetAtTime(freq3, now, 0.034);
+      this.turboGain3.gain.setTargetAtTime(vol3, now, 0.04);
     }
     if (this.turboNoiseFilter && this.turboNoiseGain) {
-      const rushFreq = (isW17 ? 2200 : 1750) + this.boostState * 2800;
-      const rushVol = (isW17 ? 0.075 : 0.025) * this.boostState * (0.25 + clampedThr * 0.75);
+      const rushFreq = ((isW17 ? 2200 : 1750) + this.boostState * (2800 + (turboCount - 1) * 420)) * (0.85 + pitchMult * 0.16);
+      const rushVol = (isW17 ? 0.075 : 0.028) * this.boostState * (0.25 + clampedThr * 0.75) * turboScale;
       this.turboNoiseFilter.frequency.setTargetAtTime(rushFreq, now, 0.045);
-      this.turboNoiseGain.gain.setTargetAtTime(rushVol, now, 0.045);
+      this.turboNoiseFilter.Q.setTargetAtTime(3.2 + (turboCount - 1) * 0.75, now, 0.05);
+      this.turboNoiseGain.gain.setTargetAtTime(Math.min(0.18, rushVol), now, 0.045);
     }
 
     // === 3. 350 kW MGU-K Electric Whine (Acceleration) & Regen Drone (Braking/Stopping) ===
     if (this.mgukOsc1 && this.mgukOsc2 && this.mgukGain) {
       const eFreq = (isW17 ? 340 : 290) + clampedSpd * (isW17 ? 1680 : 1120) + (ersActive ? 280 : 0);
       const deployAmt = clampedThr * (0.28 + clampedSpd * 0.72) + (ersActive ? 0.52 : 0);
-      const eVol = Math.min(isW17 ? 0.11 : 0.045, deployAmt * (isW17 ? 0.075 : 0.032));
+      const eVol = Math.min(isW17 ? 0.11 : 0.045, deployAmt * (isW17 ? 0.075 : 0.032)) * spec.mgukScale;
       this.mgukOsc1.frequency.setTargetAtTime(eFreq, now, 0.035);
       this.mgukOsc2.frequency.setTargetAtTime(eFreq * 2.02, now, 0.035);
       this.mgukGain.gain.setTargetAtTime(eVol, now, 0.04);
@@ -524,21 +705,22 @@ export class F1AudioEngine {
     if (this.regenOsc && this.regenGain) {
       const regenActive = Math.max(clampedBrk, clampedThr < 0.06 && clampedSpd > 0.12 ? 0.45 : 0);
       const rFreq = 135 + clampedSpd * (isW17 ? 420 : 290);
-      const rVol = regenActive * clampedSpd * (isW17 ? 0.14 : 0.06);
+      const rVol = regenActive * clampedSpd * (isW17 ? 0.14 : 0.06) * spec.regenScale;
       this.regenOsc.frequency.setTargetAtTime(rFreq, now, 0.04);
       this.regenGain.gain.setTargetAtTime(rVol, now, 0.045);
     }
 
-    // === 4. Tire Scrub / Braking Lock / Kerb Rumble ===
+    // === 4. Tire Scrub / Braking Lock / Kerb Rumble (scaled by Tire Squeal Intensity) ===
     if (this.screechGain && this.screechFilter) {
       const brakeScrub = clampedBrk * clampedSpd * (wet > 0.2 ? 0.04 : 0.065);
-      const targetNoise = Math.min(0.2, slip * (wet > 0.2 ? 0.08 : 0.14) + brakeScrub + (onKerb ? 0.095 : 0));
+      const rawNoise = Math.min(0.2, slip * (wet > 0.2 ? 0.08 : 0.14) + brakeScrub + (onKerb ? 0.095 : 0));
+      const squealScale = this.settings.tireSquealIntensity;
       this.screechFilter.frequency.setTargetAtTime(
         onKerb ? 235 : 1420 + slip * 480 + brakeScrub * 1800,
         now,
         0.04
       );
-      this.screechGain.gain.setTargetAtTime(targetNoise, now, 0.04);
+      this.screechGain.gain.setTargetAtTime(Math.min(0.32, rawNoise * squealScale), now, 0.04);
     }
 
     // === 5. Wet Tire Hiss & Rival Wake Spray Roar ===
@@ -583,10 +765,11 @@ export class F1AudioEngine {
       const ctx = this.ctx;
       const now = ctx.currentTime;
       const isW17 = this.profile === 'w17';
-      const pulses = isW17 ? 4 : 2;
+      const turboCount = TURBO_COUNT_MAP[this.settings.turboConfig];
+      const pulses = (isW17 ? 3 : 1) + turboCount;
       for (let i = 0; i < pulses; i++) {
-        const t = now + i * (isW17 ? 0.048 : 0.06);
-        const amp = intensity * (isW17 ? 0.15 : 0.075) * Math.pow(0.68, i);
+        const t = now + i * (isW17 ? 0.044 : 0.052);
+        const amp = Math.min(0.22, intensity * (isW17 ? 0.13 : 0.065) * (0.85 + turboCount * 0.14) * Math.pow(0.72, i));
 
         // Airy turbo flutter chirp
         const src = ctx.createBufferSource();
@@ -594,8 +777,8 @@ export class F1AudioEngine {
         const bp = ctx.createBiquadFilter();
         bp.type = 'bandpass';
         bp.Q.value = isW17 ? 6.2 : 4.2;
-        bp.frequency.setValueAtTime((isW17 ? 3100 : 2300) - i * 260, t);
-        bp.frequency.exponentialRampToValueAtTime((isW17 ? 1850 : 1500) - i * 180, t + 0.045);
+        bp.frequency.setValueAtTime(((isW17 ? 3100 : 2300) + (turboCount - 1) * 280) - i * 240, t);
+        bp.frequency.exponentialRampToValueAtTime(((isW17 ? 1850 : 1500) + (turboCount - 1) * 180) - i * 160, t + 0.045);
 
         const g = ctx.createGain();
         g.gain.setValueAtTime(0.001, t);
@@ -615,6 +798,8 @@ export class F1AudioEngine {
 
   private playOverrunPop(intensity: number): void {
     if (!this.initialized || !this.ctx || !this.masterGain || this.muted || !this.noiseBuffer) return;
+    const popVol = this.settings.shiftPopVolume;
+    if (popVol <= 0.01) return;
     try {
       const ctx = this.ctx;
       const now = ctx.currentTime;
@@ -624,12 +809,15 @@ export class F1AudioEngine {
       src.buffer = this.noiseBuffer;
       const bp = ctx.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.frequency.setValueAtTime(isW17 ? 720 + Math.random() * 520 : 560 + Math.random() * 380, now);
+      bp.frequency.setValueAtTime(
+        (isW17 ? 720 + Math.random() * 520 : 560 + Math.random() * 380) * (0.85 + this.settings.exhaustPitch * 0.18),
+        now
+      );
       bp.Q.value = 1.9;
 
       const g = ctx.createGain();
-      const vol = Math.min(0.24, intensity * (isW17 ? 0.16 : 0.09));
-      g.gain.setValueAtTime(vol, now);
+      const vol = Math.min(0.36, intensity * (isW17 ? 0.16 : 0.09) * popVol);
+      g.gain.setValueAtTime(Math.max(0.001, vol), now);
       g.gain.exponentialRampToValueAtTime(0.001, now + 0.058);
 
       src.connect(bp);
@@ -648,6 +836,8 @@ export class F1AudioEngine {
     if (now - this.lastShiftTime < 0.07) return;
     this.lastShiftTime = now;
     const isW17 = this.profile === 'w17';
+    const spec = ENGINE_SPECS[this.settings.engineType];
+    const popVol = this.settings.shiftPopVolume;
 
     // Crisp 35ms ignition cut on the continuous engine voice
     if (this.shiftCutGain) {
@@ -656,13 +846,18 @@ export class F1AudioEngine {
       this.shiftCutGain.gain.linearRampToValueAtTime(1.0, now + (isW17 ? 0.055 : 0.045));
     }
 
+    if (popVol <= 0.01) return;
+
     // Mechanical snap / titanium exhaust bang
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
     osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(isW17 ? 265 : 210, now);
+    osc.frequency.setValueAtTime(
+      (isW17 ? spec.shiftBaseFreq * 1.24 : spec.shiftBaseFreq) * this.settings.exhaustPitch,
+      now
+    );
     osc.frequency.exponentialRampToValueAtTime(48, now + 0.082);
-    g.gain.setValueAtTime(isW17 ? 0.27 : 0.17, now);
+    g.gain.setValueAtTime(Math.min(0.45, (isW17 ? 0.27 : 0.17) * spec.shiftPopScale * popVol), now);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.088);
     osc.connect(g);
     g.connect(this.masterGain);
@@ -675,10 +870,10 @@ export class F1AudioEngine {
       src.buffer = this.noiseBuffer;
       const bp = this.ctx.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.frequency.setValueAtTime(isW17 ? 1720 : 1280, now);
+      bp.frequency.setValueAtTime((isW17 ? 1720 : 1280) * (0.85 + this.settings.exhaustPitch * 0.2), now);
       bp.Q.value = 1.45;
       const ng = this.ctx.createGain();
-      ng.gain.setValueAtTime(isW17 ? 0.26 : 0.14, now);
+      ng.gain.setValueAtTime(Math.min(0.44, (isW17 ? 0.26 : 0.14) * spec.shiftPopScale * popVol), now);
       ng.gain.exponentialRampToValueAtTime(0.001, now + 0.068);
       src.connect(bp);
       bp.connect(ng);
@@ -694,9 +889,12 @@ export class F1AudioEngine {
     if (now - this.lastShiftTime < 0.06) return;
     this.lastShiftTime = now;
     const isW17 = this.profile === 'w17';
-    const gBoost = gear ? Math.max(0.8, 1.32 - gear * 0.07) : 1.0;
+    const spec = ENGINE_SPECS[this.settings.engineType];
+    const popVol = this.settings.shiftPopVolume;
+    if (popVol <= 0.01) return;
+    const gBoost = (gear ? Math.max(0.8, 1.32 - gear * 0.07) : 1.0) * this.settings.exhaustPitch;
 
-    // 2026 W17 raspy rev-matched "Chewbacca" downshift growl / throat blip
+    // Raspy rev-matched downshift growl / throat blip
     const osc1 = this.ctx.createOscillator();
     const osc2 = this.ctx.createOscillator();
     const bp = this.ctx.createBiquadFilter();
@@ -704,17 +902,17 @@ export class F1AudioEngine {
 
     osc1.type = 'sawtooth';
     osc2.type = 'square';
-    const startF = (isW17 ? 140 : 120) * gBoost;
-    const peakF = (isW17 ? 315 : 240) * gBoost;
-    const endF = (isW17 ? 92 : 76) * gBoost;
+    const startF = (isW17 ? spec.downshiftBaseFreq * 1.15 : spec.downshiftBaseFreq) * gBoost;
+    const peakF = (isW17 ? spec.downshiftPeakFreq * 1.25 : spec.downshiftPeakFreq) * gBoost;
+    const endF = Math.max(40, startF * 0.65);
 
     osc1.frequency.setValueAtTime(startF, now);
     osc1.frequency.exponentialRampToValueAtTime(peakF, now + 0.038);
     osc1.frequency.exponentialRampToValueAtTime(endF, now + 0.145);
 
-    osc2.frequency.setValueAtTime(startF * 1.49, now);
-    osc2.frequency.exponentialRampToValueAtTime(peakF * 1.51, now + 0.038);
-    osc2.frequency.exponentialRampToValueAtTime(endF * 1.48, now + 0.145);
+    osc2.frequency.setValueAtTime(startF * spec.osc3Ratio, now);
+    osc2.frequency.exponentialRampToValueAtTime(peakF * spec.osc3Ratio, now + 0.038);
+    osc2.frequency.exponentialRampToValueAtTime(endF * spec.osc3Ratio, now + 0.145);
 
     bp.type = 'bandpass';
     bp.Q.value = isW17 ? 3.8 : 2.6;
@@ -723,7 +921,7 @@ export class F1AudioEngine {
     bp.frequency.exponentialRampToValueAtTime(340, now + 0.15);
 
     g.gain.setValueAtTime(0.001, now);
-    g.gain.linearRampToValueAtTime(isW17 ? 0.34 : 0.18, now + 0.022);
+    g.gain.linearRampToValueAtTime(Math.min(0.46, (isW17 ? 0.34 : 0.18) * spec.shiftPopScale * popVol), now + 0.022);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
 
     osc1.connect(bp);
@@ -736,7 +934,7 @@ export class F1AudioEngine {
     osc2.stop(now + 0.17);
 
     // Exhaust bark crack + subtle turbo chirp on downshift
-    this.playOverrunPop(isW17 ? 0.95 : 0.55);
+    this.playOverrunPop((isW17 ? 0.95 : 0.55) * spec.shiftPopScale);
   }
 
   public playShiftPop(): void {
@@ -867,46 +1065,54 @@ export class F1AudioEngine {
       const mgukGain = ctx.createGain();
       mgukGain.gain.setValueAtTime(0.0, now);
 
+      const spec = ENGINE_SPECS[this.settings.engineType];
+      const pitchMult = this.settings.exhaustPitch;
+      const turboCount = TURBO_COUNT_MAP[this.settings.turboConfig];
+      const turboScale = 1 + (turboCount - 1) * 0.35;
+      const popVol = this.settings.shiftPopVolume;
+
       const setPair = (freq: number, t: number) => {
-        osc1.frequency.exponentialRampToValueAtTime(freq, t);
-        osc2.frequency.exponentialRampToValueAtTime(freq * 1.997, t);
-        osc3.frequency.exponentialRampToValueAtTime(freq * 1.502, t);
-        turboOsc.frequency.exponentialRampToValueAtTime(freq * (isW17 ? 9.4 : 4.2), t);
-        mgukOsc.frequency.exponentialRampToValueAtTime(freq * (isW17 ? 3.8 : 2.5), t);
+        const pf = freq * pitchMult;
+        osc1.frequency.exponentialRampToValueAtTime(pf, t);
+        osc2.frequency.exponentialRampToValueAtTime(pf * spec.osc2Ratio, t);
+        osc3.frequency.exponentialRampToValueAtTime(pf * spec.osc3Ratio, t);
+        turboOsc.frequency.exponentialRampToValueAtTime(pf * (isW17 ? 9.4 : 4.2 + (turboCount - 1) * 1.15), t);
+        mgukOsc.frequency.exponentialRampToValueAtTime(pf * (isW17 ? 3.8 : 2.5), t);
       };
 
-      osc1.frequency.setValueAtTime(isW17 ? 102 : 98, now);
-      osc2.frequency.setValueAtTime(isW17 ? 204 : 196, now);
-      osc3.frequency.setValueAtTime(isW17 ? 153 : 147, now);
-      turboOsc.frequency.setValueAtTime(isW17 ? 1250 : 420, now);
+      const startBase = (isW17 ? spec.baseIdle * 1.25 : spec.baseIdle * 1.18) * pitchMult;
+      osc1.frequency.setValueAtTime(startBase, now);
+      osc2.frequency.setValueAtTime(startBase * spec.osc2Ratio, now);
+      osc3.frequency.setValueAtTime(startBase * spec.osc3Ratio, now);
+      turboOsc.frequency.setValueAtTime((isW17 ? 1250 : 420) * pitchMult, now);
       mgukOsc.frequency.setValueAtTime(isW17 ? 360 : 280, now);
 
       // Blip 1
       env.gain.linearRampToValueAtTime(isW17 ? 0.34 : 0.32, now + 0.14);
-      filter.frequency.exponentialRampToValueAtTime(isW17 ? 2550 : 2100, now + 0.16);
-      setPair(isW17 ? 295 : 265, now + 0.18);
-      turboGain.gain.linearRampToValueAtTime(isW17 ? 0.085 : 0.045, now + 0.18);
-      mgukGain.gain.linearRampToValueAtTime(isW17 ? 0.055 : 0.02, now + 0.18);
+      filter.frequency.exponentialRampToValueAtTime(Math.max(500, spec.filterBase + spec.filterRange * 0.72), now + 0.16);
+      setPair(spec.baseIdle + spec.baseRange * 0.65, now + 0.18);
+      turboGain.gain.linearRampToValueAtTime(Math.min(0.22, (isW17 ? 0.085 : 0.045) * turboScale), now + 0.18);
+      mgukGain.gain.linearRampToValueAtTime((isW17 ? 0.055 : 0.02) * spec.mgukScale, now + 0.18);
       env.gain.linearRampToValueAtTime(0.09, now + 0.36);
       filter.frequency.exponentialRampToValueAtTime(760, now + 0.36);
-      setPair(130, now + 0.38);
+      setPair(spec.baseIdle + spec.baseRange * 0.25, now + 0.38);
 
       // Blip 2
       env.gain.linearRampToValueAtTime(isW17 ? 0.42 : 0.38, now + 0.54);
-      filter.frequency.exponentialRampToValueAtTime(isW17 ? 3250 : 2750, now + 0.56);
-      setPair(isW17 ? 372 : 335, now + 0.6);
-      turboGain.gain.linearRampToValueAtTime(isW17 ? 0.12 : 0.075, now + 0.6);
-      mgukGain.gain.linearRampToValueAtTime(isW17 ? 0.078 : 0.03, now + 0.6);
+      filter.frequency.exponentialRampToValueAtTime(Math.max(600, spec.filterBase + spec.filterRange * 0.96), now + 0.56);
+      setPair(spec.baseIdle + spec.baseRange * 0.88, now + 0.6);
+      turboGain.gain.linearRampToValueAtTime(Math.min(0.26, (isW17 ? 0.12 : 0.075) * turboScale), now + 0.6);
+      mgukGain.gain.linearRampToValueAtTime((isW17 ? 0.078 : 0.03) * spec.mgukScale, now + 0.6);
       env.gain.linearRampToValueAtTime(0.11, now + 0.78);
       filter.frequency.exponentialRampToValueAtTime(980, now + 0.78);
-      setPair(162, now + 0.8);
+      setPair(spec.baseIdle + spec.baseRange * 0.38, now + 0.8);
 
       // Final screaming launch hold
       env.gain.linearRampToValueAtTime(isW17 ? 0.48 : 0.44, now + 1.04);
-      filter.frequency.exponentialRampToValueAtTime(isW17 ? 4200 : 3600, now + 1.15);
-      setPair(isW17 ? 465 : 425, now + 1.38);
-      turboGain.gain.linearRampToValueAtTime(isW17 ? 0.15 : 0.11, now + 1.38);
-      mgukGain.gain.linearRampToValueAtTime(isW17 ? 0.1 : 0.045, now + 1.38);
+      filter.frequency.exponentialRampToValueAtTime(Math.max(800, spec.filterBase + spec.filterRange * 1.15), now + 1.15);
+      setPair(spec.baseIdle + spec.baseRange * 1.08, now + 1.38);
+      turboGain.gain.linearRampToValueAtTime(Math.min(0.3, (isW17 ? 0.15 : 0.11) * turboScale), now + 1.38);
+      mgukGain.gain.linearRampToValueAtTime((isW17 ? 0.1 : 0.045) * spec.mgukScale, now + 1.38);
       env.gain.exponentialRampToValueAtTime(0.001, now + 1.56);
       turboGain.gain.exponentialRampToValueAtTime(0.001, now + 1.56);
       mgukGain.gain.exponentialRampToValueAtTime(0.001, now + 1.56);
@@ -926,9 +1132,9 @@ export class F1AudioEngine {
       crackleBand.Q.value = isW17 ? 2.4 : 1.6;
       const crackleGain = ctx.createGain();
       crackleGain.gain.setValueAtTime(0.001, now);
-      crackleGain.gain.setValueAtTime(isW17 ? 0.24 : 0.16, now + 0.35);
-      crackleGain.gain.exponentialRampToValueAtTime(0.02, now + 0.49);
-      crackleGain.gain.setValueAtTime(isW17 ? 0.28 : 0.2, now + 0.77);
+      crackleGain.gain.setValueAtTime(Math.max(0.001, (isW17 ? 0.24 : 0.16) * popVol), now + 0.35);
+      crackleGain.gain.exponentialRampToValueAtTime(0.001, now + 0.49);
+      crackleGain.gain.setValueAtTime(Math.max(0.001, (isW17 ? 0.28 : 0.2) * popVol), now + 0.77);
       crackleGain.gain.exponentialRampToValueAtTime(0.001, now + 1.16);
 
       osc1.connect(filter);
@@ -1051,6 +1257,21 @@ export class F1AudioEngine {
     }
   }
 
+  public previewRevBlip(): void {
+    this.unlock();
+    this.playLaunchRevSequence();
+    if (this.initialized && this.ctx && !this.muted && this.settings.shiftPopVolume > 0.01) {
+      const ctx = this.ctx;
+      const delayMs = 360;
+      window.setTimeout(() => {
+        if (this.initialized && !this.muted && ctx.state === 'running') {
+          this.playUpshift(3);
+          this.playWastegateFlutter(0.75);
+        }
+      }, delayMs);
+    }
+  }
+
   public dispose(): void {
     this.stopLaunchRev();
     try {
@@ -1058,11 +1279,15 @@ export class F1AudioEngine {
       this.engineOsc2?.stop();
       this.engineOsc3?.stop();
       this.turboOsc?.stop();
+      this.turboOsc2?.stop();
+      this.turboOsc3?.stop();
       this.turboNoise?.stop();
       this.mgukOsc1?.stop();
       this.mgukOsc2?.stop();
       this.regenOsc?.stop();
       this.screechNoise?.stop();
+      this.wetHissNoise?.stop();
+      this.undertrayNoise?.stop();
       void this.ctx?.close();
     } catch {
       // ignore

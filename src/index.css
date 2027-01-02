@@ -27,6 +27,24 @@
   }
 }
 
+.era-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.28) transparent;
+}
+.era-scroll::-webkit-scrollbar {
+  width: 5px;
+}
+.era-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.era-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.28);
+  border-radius: 9999px;
+}
+.era-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.45);
+}
+
 .font-display {
   font-family: var(--font-display);
 }
@@ -413,7 +431,12 @@
   .anim-danger-pulse,
   .anim-pos-up,
   .anim-pos-down,
-  .anim-lap-pulse {
+  .anim-lap-pulse,
+  .anim-shift-led-strobe,
+  .anim-shift-gear-up,
+  .anim-shift-gear-down,
+  .anim-shift-sweep-up,
+  .anim-shift-sweep-down {
     animation: none !important;
   }
 }
@@ -690,6 +713,102 @@
 
 .anim-lap-pulse {
   animation: apex-lap-pulse 560ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Steering wheel dash RPM shift-light strobe & gear shift flash */
+@keyframes apex-shift-led-strobe {
+  0%, 100% {
+    opacity: 1;
+    filter: brightness(1.32);
+    transform: scale(1.12);
+  }
+  50% {
+    opacity: 0.42;
+    filter: brightness(0.95);
+    transform: scale(0.96);
+  }
+}
+
+@keyframes apex-shift-gear-up {
+  0% {
+    transform: scale(1.18) translateY(-1px);
+    color: #e0f2fe;
+    text-shadow: 0 0 18px rgba(56, 189, 248, 0.95), 0 0 8px rgba(255, 255, 255, 0.9);
+  }
+  45% {
+    transform: scale(1.06) translateY(0);
+    color: #7dd3fc;
+    text-shadow: 0 0 12px rgba(56, 189, 248, 0.65);
+  }
+  100% {
+    transform: scale(1) translateY(0);
+    color: #ffffff;
+    text-shadow: 0 2px 6px rgba(0, 0, 0, 0.8);
+  }
+}
+
+@keyframes apex-shift-gear-down {
+  0% {
+    transform: scale(1.14) translateY(1px);
+    color: #fef3c7;
+    text-shadow: 0 0 16px rgba(245, 158, 11, 0.9), 0 0 6px rgba(251, 146, 60, 0.75);
+  }
+  100% {
+    transform: scale(1) translateY(0);
+    color: #ffffff;
+    text-shadow: 0 2px 6px rgba(0, 0, 0, 0.8);
+  }
+}
+
+@keyframes apex-shift-sweep-up {
+  0% {
+    opacity: 0.95;
+    transform: scaleX(0.3);
+    background-position: 50% 50%;
+  }
+  55% {
+    opacity: 0.85;
+    transform: scaleX(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scaleX(1);
+  }
+}
+
+@keyframes apex-shift-sweep-down {
+  0% {
+    opacity: 0.88;
+    transform: scaleX(0.35);
+  }
+  55% {
+    opacity: 0.7;
+    transform: scaleX(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scaleX(1);
+  }
+}
+
+.anim-shift-led-strobe {
+  animation: apex-shift-led-strobe 170ms cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.anim-shift-gear-up {
+  animation: apex-shift-gear-up 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.anim-shift-gear-down {
+  animation: apex-shift-gear-down 210ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.anim-shift-sweep-up {
+  animation: apex-shift-sweep-up 260ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.anim-shift-sweep-down {
+  animation: apex-shift-sweep-down 220ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 /* Custom sleek scrollbar for results tables if needed */

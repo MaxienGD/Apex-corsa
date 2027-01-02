@@ -1,4 +1,5 @@
 import { CircuitId } from './types';
+import { NURBURGRING_CIRCUITS } from './nurburgringLayouts';
 
 export interface Waypoint3D {
   x: number;
@@ -717,6 +718,113 @@ export const CIRCUITS: CircuitDef[] = [
       isNight: true,
     },
   },
+  {
+    id: 'mugello',
+    name: 'Autodromo Internazionale del Mugello',
+    shortName: 'Mugello',
+    country: 'Italy',
+    countryCode: 'ITA',
+    lengthLabel: '5.25 km',
+    corners: 15,
+    trackWidth: 14.5,
+    runoffWidth: 3.6,
+    defaultLaps: 3,
+    sampleCount: 640,
+    sectorSplits: [0.34, 0.67],
+    drsZones: [
+      { startT: 0.90, endT: 0.08 }, // Iconic cresting main straight (Bucine -> San Donato)
+    ],
+    waypoints: [
+      // Start/Finish straight (Rettifilo Principal) cresting gently toward T1 San Donato
+      { x: -10.9, y: 5.4, z: -5.1 },
+      { x: 81.4, y: 6.2, z: 38.3 },
+      { x: 167.4, y: 7.6, z: 78.8 },
+      { x: 228, y: 6.2, z: 107.3 },
+      // T1 San Donato (sweeping downhill right hairpin)
+      { x: 261.9, y: 4.4, z: 143.2 },
+      { x: 255.7, y: 3.8, z: 180 },
+      { x: 216.7, y: 4, z: 197.1 },
+      { x: 172.5, y: 4.8, z: 182.9 },
+      // T2 Luco (sweeping left)
+      { x: 135.4, y: 6, z: 163.2 },
+      { x: 103.4, y: 6.8, z: 174.7 },
+      // T3 Poggio Secco (fast uphill right)
+      { x: 71.5, y: 7.8, z: 186.2 },
+      { x: 37, y: 8.2, z: 165.5 },
+      // Fast link to Materassi
+      { x: -17.7, y: 7.4, z: 122.1 },
+      { x: -65.1, y: 6.8, z: 86.5 },
+      // T4 Materassi (left) -> T5 Borgo San Lorenzo (right)
+      { x: -103.6, y: 6.4, z: 83.9 },
+      { x: -140.3, y: 6, z: 82.1 },
+      { x: -165.2, y: 5.2, z: 50.4 },
+      // Fast descent toward Casanova-Savelli
+      { x: -196.7, y: 3.2, z: 4.7 },
+      { x: -228, y: 1.4, z: -32.2 },
+      // T6 Casanova (sweeping right downhill)
+      { x: -253.8, y: 0.2, z: -62 },
+      { x: -272.4, y: 0, z: -92.9 },
+      // T7 Savelli (swooping left at bottom of valley)
+      { x: -302.6, y: 0.8, z: -122.6 },
+      { x: -334.7, y: 2.2, z: -153.1 },
+      // T8 ARRABBIATA 1 (iconic uphill sweeping right)
+      { x: -355.3, y: 5.4, z: -193.8 },
+      { x: -342.1, y: 8.8, z: -240.6 },
+      { x: -299, y: 11.8, z: -271.2 },
+      // Uphill connector into Arrabbiata 2
+      { x: -248.2, y: 13.8, z: -280.4 },
+      // T9 ARRABBIATA 2 (iconic blind cresting uphill sweeping right)
+      { x: -195.3, y: 15.2, z: -275.4 },
+      { x: -142.1, y: 15, z: -257 },
+      // Fast cresting run to Scarperia-Palagio
+      { x: -80.4, y: 13.8, z: -223.6 },
+      { x: -22.4, y: 12.2, z: -191.8 },
+      // T10 Scarperia (right)
+      { x: -3, y: 11, z: -162.8 },
+      // T11 Palagio (left)
+      { x: 19.1, y: 10.2, z: -139.1 },
+      { x: 60.7, y: 9, z: -119.5 },
+      { x: 106.8, y: 7.6, z: -100 },
+      // T12 Correntaio (iconic sweeping right hairpin)
+      { x: 143.2, y: 6, z: -74.1 },
+      { x: 142.3, y: 5.4, z: -34.7 },
+      { x: 108.6, y: 5.6, z: -24 },
+      { x: 67, y: 6, z: -43.6 },
+      // T13 Biondetti 1 (right) -> T14 Biondetti 2 (left)
+      { x: 37.7, y: 6.6, z: -70.7 },
+      { x: 1.6, y: 6.4, z: -83.2 },
+      { x: -39.8, y: 5.8, z: -93.9 },
+      // Fast infield straight toward Bucine
+      { x: -94.1, y: 5, z: -119.5 },
+      { x: -148.4, y: 4.2, z: -145 },
+      // T15 Bucine (sweeping left onto main straight)
+      { x: -195.9, y: 3.6, z: -151.9 },
+      { x: -218.6, y: 3.4, z: -127.2 },
+      { x: -200.9, y: 3.8, z: -94.6 },
+      { x: -123, y: 4.6, z: -57.9 },
+    ],
+    biome: {
+      skyTop: '#1658a8',
+      skyHorizon: '#a8d6f6',
+      fogColor: '#c3dff2',
+      fogDensity: 0.00078,
+      groundColor: '#567c3b',
+      groundAccent: '#788846',
+      runoffColor: '#c4b18e',
+      asphaltTint: '#252930',
+      kerbA: '#cd212a',
+      kerbB: '#f8fafc',
+      barrierColor: '#f1f5f9',
+      sunColor: '#fff2cf',
+      sunIntensity: 2.8,
+      sunPos: [180, 190, 110],
+      hemiSky: '#a4d4fa',
+      hemiGround: '#546638',
+      hemiIntensity: 0.96,
+      scenery: 'park',
+    },
+  },
+  ...NURBURGRING_CIRCUITS,
 ];
 
 export function getCircuitById(id: CircuitId): CircuitDef {

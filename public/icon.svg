@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Apex Corsa">
+  <defs>
+    <clipPath id="badgeClip">
+      <rect x="0" y="0" width="512" height="512" rx="96"/>
+    </clipPath>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#141a24"/>
+      <stop offset="55%" stop-color="#0b0f17"/>
+      <stop offset="100%" stop-color="#07090e"/>
+    </linearGradient>
+    <linearGradient id="redSlash" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ff3b30"/>
+      <stop offset="100%" stop-color="#c80500"/>
+    </linearGradient>
+    <linearGradient id="orangeEdge" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0%" stop-color="#f97316"/>
+      <stop offset="100%" stop-color="#fdba74"/>
+    </linearGradient>
+  </defs>
+
+  <g clip-path="url(#badgeClip)">
+    <!-- Rounded dark carbon app badge -->
+    <rect x="0" y="0" width="512" height="512" fill="url(#bg)"/>
+
+    <!-- Subtle diagonal racing stripes clipped inside badge -->
+    <polygon points="340,0 412,0 176,512 104,512" fill="rgba(255,255,255,0.035)"/>
+    <polygon points="424,0 456,0 220,512 188,512" fill="rgba(225,6,0,0.09)"/>
+
+    <rect x="12" y="12" width="488" height="488" rx="86" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="6"/>
+
+    <!-- Bold apex red chevron track mark -->
+    <path d="M104 374 L242 126 C249 113 263 113 270 126 L408 374 L334 374 L256 226 L178 374 Z" fill="url(#redSlash)"/>
+
+    <!-- High-speed aerodynamic wing accent -->
+    <path d="M150 326 L256 196 L362 326 L320 326 L256 248 L192 326 Z" fill="#ffffff"/>
+
+    <!-- Orange apex curb highlight line -->
+    <path d="M116 392 L396 392 L386 410 L126 410 Z" fill="url(#orangeEdge)"/>
+
+    <!-- Crisp checkered speed ticks -->
+    <rect x="136" y="424" width="24" height="14" rx="2" fill="#ffffff" opacity="0.9"/>
+    <rect x="168" y="424" width="24" height="14" rx="2" fill="#e10600"/>
+    <rect x="200" y="424" width="24" height="14" rx="2" fill="#ffffff" opacity="0.9"/>
+    <rect x="232" y="424" width="24" height="14" rx="2" fill="#e10600"/>
+    <rect x="264" y="424" width="24" height="14" rx="2" fill="#ffffff" opacity="0.9"/>
+    <rect x="296" y="424" width="24" height="14" rx="2" fill="#e10600"/>
+    <rect x="328" y="424" width="24" height="14" rx="2" fill="#ffffff" opacity="0.9"/>
+    <rect x="360" y="424" width="16" height="14" rx="2" fill="#e10600"/>
+  </g>
+</svg>

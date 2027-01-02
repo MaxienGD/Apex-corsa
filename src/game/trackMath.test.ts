@@ -17,7 +17,7 @@ test('all 4 circuits build valid closed splines with reasonable dimensions', () 
     const track = buildTrackData(circuit);
     assert.equal(track.samples.length, circuit.sampleCount);
     assert.ok(track.totalLength > 800, `${circuit.id} length ${track.totalLength} too short`);
-    assert.ok(track.totalLength < 4000, `${circuit.id} length ${track.totalLength} too long`);
+    assert.ok(track.totalLength < 8000, `${circuit.id} length ${track.totalLength} too long`);
 
     // Check continuity between last sample and first sample
     const first = track.samples[0];
@@ -163,8 +163,23 @@ test('computeSlopeAngles yields negative pitch uphill, positive pitch downhill, 
   assert.ok(sidewaysRight.groundRoll > 0.15, `expected left side up (positive roll), got ${sidewaysRight.groundRoll}`);
 });
 
-test('Monaco, Silverstone, Suzuka, Spa, Interlagos, and Montreal inner and outer barriers never fold backward on any corner', () => {
-  for (const id of ['monaco', 'silverstone', 'suzuka', 'spa', 'interlagos', 'montreal'] as const) {
+test('Monaco, Silverstone, Suzuka, Spa, Interlagos, Montreal, Mugello, and all 7 Nürburgring layouts inner and outer barriers never fold backward on any corner', () => {
+  for (const id of [
+    'monaco',
+    'silverstone',
+    'suzuka',
+    'spa',
+    'interlagos',
+    'montreal',
+    'mugello',
+    'nurburgring_gp',
+    'nurburgring_sprint',
+    'nurburgring_nordschleife',
+    'nurburgring_combined',
+    'nurburgring_sudschleife',
+    'nurburgring_betonschleife',
+    'nurburgring_gesamtstrecke',
+  ] as const) {
     const circuit = CIRCUITS.find((c) => c.id === id);
     assert.ok(circuit, `Expected ${id} circuit`);
     const track = buildTrackData(circuit);
@@ -212,4 +227,44 @@ test('Suzuka Figure-8 crossover bridge maintains safe vertical clearance and zer
   assert.ok(dy >= 8.0, `Expected >= 8.0m vertical bridge clearance, got ${dy.toFixed(2)}m`);
 });
 
+test('all 7 Nürburgring layouts maintain non-adjacent barrier separation with zero border overlap', () => {
+  const nurbIds = [
+    'nurburgring_gp',
+    'nurburgring_sprint',
+    'nurburgring_nordschleife',
+    'nurburgring_combined',
+    'nurburgring_sudschleife',
+    'nurburgring_betonschleife',
+    'nurburgring_gesamtstrecke',
+  ] as const;
 
+  for (const id of nurbIds) {
+    const circuit = CIRCUITS.find((c) => c.id === id);
+    assert.ok(circuit, `Expected ${id} circuit`);
+    const track = buildTrackData(circuit);
+    const s = track.samples;
+    const n = s.length;
+    const wallDist = circuit.trackWidth * 0.5 + circuit.runoffWidth + 0.6;
+    const minSafeCenterDist = wallDist * 2 + 4.0;
+    let minD = Infinity;
+    let worstI = 0;
+    let worstJ = 0;
+
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 35; j < n; j++) {
+        if (Math.min(j - i, n - (j - i)) < 35) continue;
+        const d = Math.hypot(s[i].x - s[j].x, s[i].z - s[j].z);
+        if (d < minD) {
+          minD = d;
+          worstI = i;
+          worstJ = j;
+        }
+      }
+    }
+
+    assert.ok(
+      minD >= minSafeCenterDist,
+      `${id} non-adjacent segments too close: minD=${minD.toFixed(2)}m < safe=${minSafeCenterDist.toFixed(2)}m (i=${worstI}, j=${worstJ})`
+    );
+  }
+});

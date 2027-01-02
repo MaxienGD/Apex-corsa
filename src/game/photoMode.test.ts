@@ -6,6 +6,7 @@ import {
   computeAutoFocusDistance,
   DEFAULT_PHOTO_SETTINGS,
   formatApertureFStop,
+  formatPhotoPresetString,
   PHOTO_FILTERS,
 } from './photoMode';
 
@@ -39,3 +40,27 @@ test('autofocus distance computes exact Euclidean distance clamped to optics ran
   assert.equal(clampPhotoNumber(NaN, 1, 10), 1);
   assert.equal(DEFAULT_PHOTO_SETTINGS.camMode, 'orbit');
 });
+
+test('formatPhotoPresetString produces deterministic clamped preset string', () => {
+  assert.equal(
+    formatPhotoPresetString(DEFAULT_PHOTO_SETTINGS),
+    'apex-photo:v1|filter=none|fov=50|roll=0|ap=0|focus=8.0|ev=0|vig=18|cam=orbit|bars=0|wm=1|grid=1'
+  );
+  assert.equal(
+    formatPhotoPresetString({
+      filter: 'sunset',
+      fov: 120,
+      roll: -30,
+      aperture: 55.6,
+      focusDistance: 12.34,
+      exposure: 12,
+      vignette: 42,
+      letterbox: true,
+      watermark: false,
+      grid: false,
+      camMode: 'free',
+    }),
+    'apex-photo:v1|filter=sunset|fov=88|roll=-25|ap=56|focus=12.3|ev=12|vig=42|cam=free|bars=1|wm=0|grid=0'
+  );
+});
+

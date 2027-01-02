@@ -265,25 +265,48 @@ export function createCarbonTexture(maxAniso: number): THREE.CanvasTexture {
   c.width = size;
   c.height = size;
   const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#181a1f';
+  ctx.fillStyle = '#11151c';
   ctx.fillRect(0, 0, size, size);
 
-  const step = 8;
-  for (let y = 0; y < size; y += step) {
-    for (let x = 0; x < size; x += step) {
-      const diag = ((x / step) + (y / step)) % 2 === 0;
-      ctx.fillStyle = diag ? '#252932' : '#111318';
-      ctx.fillRect(x, y, step - 1, step - 1);
-      ctx.fillStyle = diag ? 'rgba(255,255,255,0.06)' : 'rgba(255,255,255,0.02)';
-      ctx.fillRect(x, y, step / 2, step / 2);
+  // Authentic fine 2x2 diagonal twill carbon-fiber weave with subtle fiber highlight gradients
+  const cell = 8;
+  for (let y = 0; y < size; y += cell) {
+    for (let x = 0; x < size; x += cell) {
+      const ix = x / cell;
+      const iy = y / cell;
+      const diag = (ix + iy) % 4;
+      const isWarp = diag < 2;
+      const g = isWarp
+        ? ctx.createLinearGradient(x, y, x + cell, y)
+        : ctx.createLinearGradient(x, y, x, y + cell);
+      if (isWarp) {
+        g.addColorStop(0.0, '#161b23');
+        g.addColorStop(0.3, '#262d38');
+        g.addColorStop(0.55, '#313946');
+        g.addColorStop(0.82, '#202630');
+        g.addColorStop(1.0, '#13171e');
+      } else {
+        g.addColorStop(0.0, '#10141a');
+        g.addColorStop(0.3, '#1a2029');
+        g.addColorStop(0.55, '#242a35');
+        g.addColorStop(0.82, '#171c24');
+        g.addColorStop(1.0, '#0f1318');
+      }
+      ctx.fillStyle = g;
+      ctx.fillRect(x, y, cell, cell);
+
+      // Subtle micro-weave shadow seam between tows
+      ctx.strokeStyle = 'rgba(0,0,0,0.22)';
+      ctx.lineWidth = 0.6;
+      ctx.strokeRect(x + 0.3, y + 0.3, cell - 0.6, cell - 0.6);
     }
   }
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(3, 3);
-  tex.anisotropy = maxAniso;
+  tex.repeat.set(6, 6);
+  tex.anisotropy = Math.max(4, maxAniso);
   return tex;
 }
 

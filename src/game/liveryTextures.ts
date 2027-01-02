@@ -213,6 +213,74 @@ function drawUnstretched(
   ctx.restore();
 }
 
+function isKickSauberTeam(team: TeamLivery): boolean {
+  return (
+    team.id === 'volt' &&
+    (team.logoVariant === 'kick-sauber' || team.chassisCode === 'C45' || team.chassisCode === 'C44')
+  );
+}
+
+/** Crisp blocky Kick-inspired K racing emblem matching the TeamLogo shield. */
+function drawKickMark(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  size: number,
+  color: string
+): void {
+  const s = size / 24;
+  ctx.save();
+  ctx.translate(cx - size * 0.5, cy - size * 0.5);
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(2 * s, 2 * s);
+  ctx.lineTo(9 * s, 2 * s);
+  ctx.lineTo(9 * s, 10 * s);
+  ctx.lineTo(13 * s, 10 * s);
+  ctx.lineTo(13 * s, 6 * s);
+  ctx.lineTo(17 * s, 6 * s);
+  ctx.lineTo(17 * s, 2 * s);
+  ctx.lineTo(22 * s, 2 * s);
+  ctx.lineTo(22 * s, 8 * s);
+  ctx.lineTo(18 * s, 8 * s);
+  ctx.lineTo(18 * s, 10 * s);
+  ctx.lineTo(16 * s, 12 * s);
+  ctx.lineTo(18 * s, 14 * s);
+  ctx.lineTo(18 * s, 16 * s);
+  ctx.lineTo(22 * s, 16 * s);
+  ctx.lineTo(22 * s, 22 * s);
+  ctx.lineTo(17 * s, 22 * s);
+  ctx.lineTo(17 * s, 18 * s);
+  ctx.lineTo(13 * s, 18 * s);
+  ctx.lineTo(13 * s, 14 * s);
+  ctx.lineTo(9 * s, 14 * s);
+  ctx.lineTo(9 * s, 22 * s);
+  ctx.lineTo(2 * s, 22 * s);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawKickWordmark(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  fontSize: number,
+  greenHex: string,
+  align: CanvasTextAlign = 'center'
+): void {
+  ctx.save();
+  ctx.font = `900 ${fontSize}px "Chakra Petch", sans-serif`;
+  ctx.textAlign = align;
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = greenHex;
+  ctx.fillText('KICK', x, y - fontSize * 0.14);
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = `700 ${Math.round(fontSize * 0.36)}px "Chakra Petch", sans-serif`;
+  ctx.fillText('STAKE · SAUBER', x, y + fontSize * 0.44);
+  ctx.restore();
+}
+
 function drawFourRings(
   ctx: CanvasRenderingContext2D,
   cx: number,
@@ -1546,6 +1614,49 @@ function drawSidepodMaps(
     }
 
     case 'volt': {
+      if (isKickSauberTeam(team)) {
+        // Kick Sauber C45/C44: Satin obsidian carbon base with vibrant neon-green diagonal speed bands
+        paintCarbonPoly((g, cw, ch) => {
+          g.beginPath();
+          g.rect(0, 0, cw, ch);
+        });
+        const neon = accent || '#39ff14';
+        // Dramatic sweeping green shoulder wedge
+        const grad = ctx.createLinearGradient(0, 0, w * 0.92, h);
+        grad.addColorStop(0, neon);
+        grad.addColorStop(0.55, '#19c800');
+        grad.addColorStop(1, 'rgba(12,16,21,0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.moveTo(0, h * 0.02);
+        ctx.lineTo(w * 0.72, 0);
+        ctx.lineTo(w * 0.42, h * 0.38);
+        ctx.lineTo(0, h * 0.24);
+        ctx.closePath();
+        ctx.fill();
+
+        // Bold electric green lower slash slicing across sidepod skirt
+        ctx.fillStyle = neon;
+        ctx.beginPath();
+        ctx.moveTo(w * 0.06, h);
+        ctx.lineTo(w * 0.38, h * 0.56);
+        ctx.lineTo(w * 0.48, h * 0.56);
+        ctx.lineTo(w * 0.18, h);
+        ctx.closePath();
+        ctx.fill();
+
+        // Thin bright neon pinstripe trailing edge
+        ctx.fillStyle = neon;
+        ctx.beginPath();
+        ctx.moveTo(w * 0.62, h);
+        ctx.lineTo(w * 0.9, 0);
+        ctx.lineTo(w * 0.94, 0);
+        ctx.lineTo(w * 0.67, h);
+        ctx.closePath();
+        ctx.fill();
+        break;
+      }
+
       // Audi R26: Matte Titanium Silver front + exposed black carbon rear + sharp Lava Red diagonal slashes
       paintCarbonPoly((g, cw, ch) => {
         g.beginPath();
@@ -1820,6 +1931,17 @@ function drawSidepodMaps(
       break;
     }
     case 'volt': {
+      if (isKickSauberTeam(team)) {
+        const neon = accent || '#39ff14';
+        const rxMark = 0.72;
+        drawUnstretched(ctx, drawMirroredX(rxMark), h * 0.38, sidepodScaleX(rxMark), 1, () => {
+          drawKickMark(ctx, 0, 0, 122, neon);
+        });
+        drawUnstretched(ctx, drawMirroredX(anchorRx), h * 0.44, sidepodScaleX(0.24), 1, () => {
+          drawKickWordmark(ctx, 0, 0, 82, neon, align);
+        });
+        break;
+      }
       const rxRings = 0.74;
       drawUnstretched(ctx, drawMirroredX(rxRings), h * 0.35, sidepodScaleX(rxRings), 1, () => {
         drawFourRings(ctx, 0, 0, 42, accent, 12);
@@ -1916,9 +2038,13 @@ function drawSidepodMaps(
       ? isRight
         ? '#0f172a'
         : '#f8fafc'
-      : team.id === 'volt' || team.id === 'silver'
-        ? '#1e293b'
-        : contrastInk(primary);
+      : team.id === 'volt'
+        ? isKickSauberTeam(team)
+          ? '#f8fafc'
+          : '#1e293b'
+        : team.id === 'silver'
+          ? '#1e293b'
+          : contrastInk(primary);
   drawUnstretched(ctx, drawMirroredX(anchorRx), h * 0.66, sidepodScaleX(0.18), 1, () => {
     ctx.fillStyle = tagInk;
     ctx.globalAlpha = 0.88;
@@ -2040,6 +2166,26 @@ function drawEngineCoverTexture(team: TeamLivery, side: 'right' | 'left', maxAni
       }
       break;
     case 'volt':
+      if (isKickSauberTeam(team)) {
+        drawCarbonWeave(ctx, w, h, 0.34);
+        const neon = team.accent || '#39ff14';
+        ctx.fillStyle = neon;
+        ctx.beginPath();
+        ctx.moveTo(w * 0.08, 0);
+        ctx.lineTo(w * 0.34, 0);
+        ctx.lineTo(w * 0.14, h);
+        ctx.lineTo(0, h);
+        ctx.closePath();
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(w * 0.56, 0);
+        ctx.lineTo(w * 0.64, 0);
+        ctx.lineTo(w * 0.42, h);
+        ctx.lineTo(w * 0.34, h);
+        ctx.closePath();
+        ctx.fill();
+        break;
+      }
       ctx.fillStyle = team.secondary;
       ctx.beginPath();
       ctx.moveTo(w * 0.34, 0);
@@ -2188,7 +2334,16 @@ function drawEngineCoverTexture(team: TeamLivery, side: 'right' | 'left', maxAni
   } else if (team.id === 'volt') {
     const rx = 0.46;
     drawUnstretched(ctx, isRight ? w * rx : w * (1 - rx), h * 0.5, engineCoverScaleX(rx), 1, () => {
-      drawFourRings(ctx, 0, 0, 44, team.accent, 13);
+      if (isKickSauberTeam(team)) {
+        drawKickMark(ctx, 0, -14, 134, team.accent || '#39ff14');
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = '800 38px "Chakra Petch", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('SAUBER', 0, 74);
+      } else {
+        drawFourRings(ctx, 0, 0, 44, team.accent, 13);
+      }
     });
   } else if (team.id === 'silver') {
     // Authentic W17 Microsoft 4-color logo & SOLERA branding along the black engine cover shoulder
@@ -2455,6 +2610,37 @@ function drawNoseWrapMaps(
       break;
 
     case 'volt':
+      if (isKickSauberTeam(team)) {
+        // Kick Sauber C45/C44 stealth carbon nose cone with vivid fluro-green chevron flank blades + K mark
+        const neon = team.accent || '#39ff14';
+        drawCarbonWeave(ctx, w, h, 0.34);
+        ctx.fillStyle = neon;
+        ctx.beginPath();
+        ctx.moveTo(0, h * 0.04);
+        ctx.lineTo(w * 0.28, h * 0.14);
+        ctx.lineTo(w * 0.22, h * 0.72);
+        ctx.lineTo(0, h * 0.56);
+        ctx.closePath();
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(w, h * 0.04);
+        ctx.lineTo(w * 0.72, h * 0.14);
+        ctx.lineTo(w * 0.78, h * 0.72);
+        ctx.lineTo(w, h * 0.56);
+        ctx.closePath();
+        ctx.fill();
+        // Bold center nose tip chevron
+        ctx.fillStyle = neon;
+        ctx.beginPath();
+        ctx.moveTo(w * 0.5, h * 0.01);
+        ctx.lineTo(w * 0.68, h * 0.1);
+        ctx.lineTo(w * 0.5, h * 0.07);
+        ctx.lineTo(w * 0.32, h * 0.1);
+        ctx.closePath();
+        ctx.fill();
+        drawKickMark(ctx, w * 0.5, h * 0.32, 132, neon);
+        break;
+      }
       // Audi R26 matte titanium silver nose + Lava Red edge slashes + carbon cockpit frame
       ctx.fillStyle = team.secondary;
       ctx.fillRect(0, h * 0.76, w, h * 0.24);
@@ -2630,8 +2816,12 @@ function drawRearWingFlapTexture(team: TeamLivery, maxAniso: number): THREE.Canv
   drawUnstretched(ctx, w * 0.5, h * 0.5, RW_FLAP_SCALE_X, 1, () => {
     switch (team.id) {
       case 'volt':
-        // Iconic Audi red four rings on black carbon rear wing
-        drawFourRings(ctx, 0, 0, 58, '#ef3120', 18);
+        if (isKickSauberTeam(team)) {
+          drawKickWordmark(ctx, 0, -4, 152, team.accent || '#39ff14', 'center');
+        } else {
+          // Iconic Audi red four rings on black carbon rear wing
+          drawFourRings(ctx, 0, 0, 58, '#ef3120', 18);
+        }
         break;
       case 'rosso':
         drawHpRoundel(ctx, 0, 2, 92);
@@ -2774,7 +2964,16 @@ function drawRearWingEndplateTexture(team: TeamLivery, side: 'right' | 'left', m
 
   // Upright crisp emblem or number on outer endplate
   if (team.id === 'volt') {
-    drawFourRings(ctx, size * 0.5, size * 0.6, 38, team.accent, 11);
+    if (isKickSauberTeam(team)) {
+      drawKickMark(ctx, size * 0.5, size * 0.58, 128, team.accent || '#39ff14');
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = '800 34px "Chakra Petch", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('STAKE', size * 0.5, size * 0.84);
+    } else {
+      drawFourRings(ctx, size * 0.5, size * 0.6, 38, team.accent, 11);
+    }
   } else if (team.id === 'rosso') {
     drawHpRoundel(ctx, size * 0.5, size * 0.64, 72);
   } else if (team.id === 'silver') {

@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Aperture, Camera, Music, Pause, RotateCcw, Volume2, VolumeX, Wrench, Zap } from 'lucide-react';
+import { Aperture, Camera, Music, Pause, RotateCcw, Route, Volume2, VolumeX, Wrench, Zap } from 'lucide-react';
 import { formatDelta, formatLapTime } from '../game/physics';
 import { formatStopTime } from '../game/pitStrategy';
+import { formatPerfDelta, getTimeOfDayPerformance } from '../game/timeOfDay';
+import { computeShiftLights, detectShiftDirection, ShiftDirection } from '../game/shiftLights';
 import { COMPOUND_META, HudSnapshot, StandingEntry, TireCompound } from '../game/types';
 import { PitStrategyPanel } from './PitStrategyPanel';
 import { TouchSteering } from './TouchSteering';
@@ -31,6 +33,7 @@ interface RaceHudProps {
   onChangePitStrategy: (partial: { compound?: TireCompound; frontWing?: number; rearWing?: number }) => void;
   onToggleBoxQueued: () => void;
   onToggleGhost?: () => void;
+  onToggleRacingLine?: () => void;
   onTouchInput: (input: { throttle?: number; brake?: number; steer?: number; drs?: boolean; ers?: boolean }) => void;
 }
 
@@ -138,6 +141,7 @@ export const RaceHud: React.FC<RaceHudProps> = ({
   onChangePitStrategy,
   onToggleBoxQueued,
   onToggleGhost,
+  onToggleRacingLine,
   onTouchInput,
 }) => {
   const { isShortLandscape, isPortraitNarrow, showTouchControls } = useViewportProfile();
@@ -155,6 +159,29 @@ export const RaceHud: React.FC<RaceHudProps> = ({
       setTowerMode((m) => (m === 'collapsed' ? 'rolling' : m));
     }
   }, [isPortraitNarrow]);
+
+  const prevGearRef = useRef<number>(hud.gear);
+  const shiftTimerRef = useRef<number>(0);
+  const [shiftFlash, setShiftFlash] = useState<{ dir: Exclude<ShiftDirection, null>; seq: number } | null>(null);
+
+  useEffect(() => {
+    const prev = prevGearRef.current;
+    const next = hud.gear;
+    prevGearRef.current = next;
+    const dir = detectShiftDirection(prev, next);
+    if (!dir) return;
+    window.clearTimeout(shiftTimerRef.current);
+    setShiftFlash((curr) => ({ dir, seq: (curr?.seq ?? 0) + 1 }));
+    shiftTimerRef.current = window.setTimeout(() => {
+      setShiftFlash(null);
+    }, dir === 'up' ? 250 : 215);
+  }, [hud.gear]);
+
+  useEffect(() => {
+    return () => {
+      window.clearTimeout(shiftTimerRef.current);
+    };
+  }, []);
 
   const [gasActive, setGasActive] = useState(false);
   const [brkActive, setBrkActive] = useState(false);
@@ -222,20 +249,29 @@ export const RaceHud: React.FC<RaceHudProps> = ({
   const playerChevronDeg = 180 - (hud.playerMapPos.heading * 180) / Math.PI;
   const shortCircuitLabel = /autodromo nazionale/i.test(circuitName)
     ? 'MONZA'
+    : /mugello/i.test(circuitName)
+    ? 'MUGELLO'
+    : /nordschleife/i.test(circuitName)
+    ? 'NORDSCHLEIFE'
+    : /24h combined/i.test(circuitName)
+    ? '24H COMBINED'
+    : /südschleife|sudschleife/i.test(circuitName)
+    ? 'SÜDSCHLEIFE'
+    : /betonschleife/i.test(circuitName)
+    ? 'BETONSCHLEIFE'
+    : /gesamtstrecke/i.test(circuitName)
+    ? 'GESAMTSTRECKE'
+    : /nürburgring gp sprint|nurburgring gp sprint/i.test(circuitName)
+    ? 'NÜRB SPRINT'
+    : /nürburgring|nurburgring/i.test(circuitName)
+    ? 'NÜRB GP'
     : circuitName
         .replace(/Grand Prix|Circuit de|Circuit|Street|Park|International/gi, '')
         .trim()
         .slice(0, 14)
         .toUpperCase();
 
-  const rpmLeds = 15;
-  const activeLeds = Math.round(hud.rpm * rpmLeds);
-  const getLedColor = (i: number) => {
-    if (i < 5) return '#22c55e';
-    if (i < 10) return '#ef4444';
-    return '#38bdf8';
-  };
-
+  const shiftLights = computeShiftLights(hud.rpm, hud.gear);
   const displayRpm = Math.round(3500 + hud.rpm * 11500);
   const ersPct = Math.round(hud.ers * 100);
   const visibleRows =
@@ -280,28 +316,28 @@ export const RaceHud: React.FC<RaceHudProps> = ({
           <path
             d={minimapPath}
             fill="none"
-            stroke="rgba(6, 10, 16, 0.94)"
-            strokeWidth={/monaco|suzuka/i.test(circuitName) ? '8.2' : '7.8'}
+            stroke="rgba(4, 7, 12, 0.96)"
+            strokeWidth={/monaco|suzuka/i.test(circuitName) ? '9.6' : '9.2'}
             strokeLinejoin="round"
             strokeLinecap="round"
           />
-          {/* Subtle inner asphalt bed */}
+          {/* Crisp inner asphalt bed */}
           <path
             d={minimapPath}
             fill="none"
-            stroke="rgba(203, 213, 225, 0.28)"
-            strokeWidth="4.3"
+            stroke="rgba(226, 232, 240, 0.4)"
+            strokeWidth="5.2"
             strokeLinejoin="round"
           />
           {/* 3-sector color-coded telemetry ribbon */}
           {s1Path && (
-            <path d={s1Path} fill="none" stroke="#f87171" strokeWidth="2.6" strokeLinejoin="round" strokeLinecap="round" />
+            <path d={s1Path} fill="none" stroke="#ff6b6b" strokeWidth="3.3" strokeLinejoin="round" strokeLinecap="round" />
           )}
           {s2Path && (
-            <path d={s2Path} fill="none" stroke="#38bdf8" strokeWidth="2.6" strokeLinejoin="round" strokeLinecap="round" />
+            <path d={s2Path} fill="none" stroke="#38bdf8" strokeWidth="3.3" strokeLinejoin="round" strokeLinecap="round" />
           )}
           {s3Path && (
-            <path d={s3Path} fill="none" stroke="#fbbf24" strokeWidth="2.6" strokeLinejoin="round" strokeLinecap="round" />
+            <path d={s3Path} fill="none" stroke="#fbbf24" strokeWidth="3.3" strokeLinejoin="round" strokeLinecap="round" />
           )}
           {/* Crisp dual-tone checkered Start/Finish line */}
           <line
@@ -355,40 +391,128 @@ export const RaceHud: React.FC<RaceHudProps> = ({
     </div>
   );
 
-  const renderDashTrapezoid = (compact: boolean) => (
+  const renderDashTrapezoid = (compact: boolean) => {
+    const isShiftFlashUp = shiftFlash?.dir === 'up';
+    const isShiftFlashDown = shiftFlash?.dir === 'down';
+    const shiftPointActive = shiftLights.isShiftPoint;
+    const dashBorderBottomClass = isShiftFlashUp
+      ? 'border-b-sky-300/80'
+      : isShiftFlashDown
+        ? 'border-b-amber-400/75'
+        : shiftPointActive
+          ? 'border-b-sky-300/70'
+          : 'border-b-cyan-400/35';
+
+    return (
     <div
+      data-dash-trapezoid="true"
+      data-shift-zone={shiftLights.zone}
+      data-shift-flash={shiftFlash?.dir ?? 'none'}
       className={`relative anim-dash-in pointer-events-none select-none ${
         compact ? 'flex-1 max-w-[248px] min-w-[162px]' : 'w-full sm:w-[440px] max-w-[94vw]'
       }`}
     >
+      {/* Top Metallic Bevel + Active Shift Point Glow */}
       <div
-        className="absolute top-0 left-[6.5%] right-[6.5%] h-[2px] z-10 pointer-events-none"
+        className="absolute top-0 left-[6.5%] right-[6.5%] h-[2px] z-10 pointer-events-none transition-all duration-75"
         style={{
-          background:
-            'linear-gradient(90deg, rgba(148,163,184,0.2) 0%, rgba(226,232,240,0.85) 50%, rgba(148,163,184,0.2) 100%)',
+          background: shiftPointActive
+            ? 'linear-gradient(90deg, rgba(56,189,248,0.25) 0%, rgba(186,230,253,1) 50%, rgba(56,189,248,0.25) 100%)'
+            : 'linear-gradient(90deg, rgba(148,163,184,0.2) 0%, rgba(226,232,240,0.85) 50%, rgba(148,163,184,0.2) 100%)',
+          boxShadow: shiftPointActive ? '0 0 12px rgba(56,189,248,0.85)' : 'none',
         }}
       />
 
+      {/* Smooth Gear Shift Flash Sweep Across Dash Top Edge */}
+      {shiftFlash && (
+        <div
+          key={shiftFlash.seq}
+          aria-hidden="true"
+          className={`absolute top-0 left-[6.5%] right-[6.5%] h-[3px] z-20 pointer-events-none rounded-full origin-center ${
+            isShiftFlashUp ? 'anim-shift-sweep-up' : 'anim-shift-sweep-down'
+          }`}
+          style={{
+            background: isShiftFlashUp
+              ? 'linear-gradient(90deg, rgba(56,189,248,0) 0%, #7dd3fc 32%, #ffffff 50%, #7dd3fc 68%, rgba(56,189,248,0) 100%)'
+              : 'linear-gradient(90deg, rgba(245,158,11,0) 0%, #fbbf24 35%, #fef3c7 50%, #fbbf24 65%, rgba(245,158,11,0) 100%)',
+            boxShadow: isShiftFlashUp
+              ? '0 0 16px rgba(56,189,248,0.95), 0 0 6px rgba(255,255,255,0.9)'
+              : '0 0 14px rgba(245,158,11,0.85)',
+          }}
+        />
+      )}
+
       <div
-        className={`f1-dash-trapezoid ${
+        className={`f1-dash-trapezoid transition-colors duration-100 ${
           compact ? 'px-3 pt-1 pb-1' : 'px-9 pt-2 pb-2'
-        } flex flex-col gap-0.5 border-b border-cyan-400/35`}
+        } flex flex-col gap-0.5 border-b ${dashBorderBottomClass}`}
+        style={{
+          boxShadow: isShiftFlashUp
+            ? '0 -2px 24px rgba(56,189,248,0.34), inset 0 1px 14px rgba(56,189,248,0.22)'
+            : isShiftFlashDown
+              ? '0 -2px 20px rgba(245,158,11,0.28), inset 0 1px 12px rgba(245,158,11,0.16)'
+              : shiftPointActive
+                ? '0 -2px 22px rgba(56,189,248,0.26), inset 0 1px 10px rgba(56,189,248,0.14)'
+                : undefined,
+        }}
       >
-        <div className="flex items-center justify-center gap-[4px] sm:gap-[6px]">
-          {Array.from({ length: rpmLeds }).map((_, i) => {
-            const lit = i < activeLeds;
-            const col = getLedColor(i);
-            return (
+        {/* 15-LED F1 Shift-Light Progression + Rev-Limiter Shift Flash */}
+        <div className="flex justify-center">
+          <div className="inline-flex flex-col items-stretch gap-[2.5px]">
+            <div
+              className={`flex items-center justify-center ${
+                compact ? 'gap-[4.5px]' : 'gap-[8px]'
+              }`}
+              aria-hidden="true"
+            >
+              {shiftLights.leds.map((led) => {
+                const glowColor = shiftPointActive ? '#7dd3fc' : led.color;
+                const isFlashing = shiftPointActive;
+                const opacity = isFlashing ? 1 : 0.28 + led.intensity * 0.72;
+                const scale = isFlashing ? 1.14 : 0.94 + led.intensity * 0.16;
+                return (
+                  <div
+                    key={led.index}
+                    className={`${compact ? 'w-[5px] h-[5px]' : 'w-[6.5px] h-[6.5px]'} rounded-full transition-[background-color,box-shadow,transform,opacity] duration-[65ms] ease-out ${
+                      isFlashing ? 'anim-shift-led-strobe' : ''
+                    }`}
+                    style={{
+                      backgroundColor: isFlashing
+                        ? '#e0f2fe'
+                        : led.intensity > 0.05
+                          ? led.color
+                          : 'rgba(255,255,255,0.16)',
+                      border:
+                        led.intensity > 0.15 || isFlashing
+                          ? 'none'
+                          : '1px solid rgba(255,255,255,0.09)',
+                      opacity,
+                      transform: `scale(${scale.toFixed(3)})`,
+                      boxShadow:
+                        led.intensity > 0.15 || isFlashing
+                          ? `0 0 ${isFlashing ? 10 : Math.round(4 + led.intensity * 6)}px ${glowColor}`
+                          : 'inset 0 1px 1px rgba(0,0,0,0.45)',
+                    }}
+                  />
+                );
+              })}
+            </div>
+            {/* Ultra-thin Continuous RPM Progression Bar aligned 1:1 with LED strip */}
+            <div
+              className={`w-full ${compact ? 'h-[1.5px]' : 'h-[2px]'} rounded-full bg-white/12 overflow-hidden`}
+              aria-hidden="true"
+            >
               <div
-                key={i}
-                className={`${compact ? 'w-[4px] h-[4px]' : 'w-[5px] h-[5px]'} rounded-full`}
+                className="h-full rounded-full transition-[width] duration-[55ms] ease-linear"
                 style={{
-                  backgroundColor: lit ? col : 'rgba(255,255,255,0.14)',
-                  boxShadow: lit ? `0 0 6px ${col}` : 'none',
+                  width: `${shiftLights.progressPct}%`,
+                  background:
+                    'linear-gradient(90deg, #22c55e 0%, #22c55e 33.3%, #ef4444 66.6%, #38bdf8 92%, #e0f2fe 100%)',
+                  boxShadow: shiftPointActive ? '0 0 8px rgba(125,211,252,0.9)' : 'none',
                 }}
               />
-            );
-          })}
+            </div>
+          </div>
         </div>
 
         <div className={`grid grid-cols-[1fr_auto_1fr] items-center ${compact ? 'gap-1.5' : 'gap-4'}`}>
@@ -437,15 +561,42 @@ export const RaceHud: React.FC<RaceHudProps> = ({
 
           <div className="flex flex-col items-center leading-none px-1 sm:px-2">
             <span
-              className={`font-display font-bold text-white hud-text-shadow leading-[0.88] ${
+              key={shiftFlash ? `gear-flash-${shiftFlash.seq}` : 'gear-steady'}
+              data-dash-gear="true"
+              className={`font-display font-bold hud-text-shadow leading-[0.88] transition-colors duration-75 ${
                 compact ? 'text-[24px]' : 'text-[44px]'
+              } ${
+                isShiftFlashUp
+                  ? 'anim-shift-gear-up'
+                  : isShiftFlashDown
+                    ? 'anim-shift-gear-down'
+                    : shiftPointActive
+                      ? 'text-sky-200'
+                      : 'text-white'
               }`}
+              style={
+                !shiftFlash && shiftPointActive
+                  ? { textShadow: '0 0 14px rgba(56,189,248,0.85), 0 2px 6px rgba(0,0,0,0.8)' }
+                  : undefined
+              }
             >
               {hud.gear === -1 ? 'R' : hud.gear === 0 ? 'N' : hud.gear}
             </span>
             <div className={`flex items-baseline gap-1 mt-0.5 ${compact ? 'text-[7px]' : 'text-[9px]'}`}>
-              <span className="font-semibold tracking-widest text-slate-400 uppercase">RPM</span>
-              <span className="font-mono-num font-bold text-slate-200">{displayRpm.toLocaleString()}</span>
+              <span
+                className={`font-semibold tracking-widest uppercase ${
+                  shiftPointActive ? 'text-sky-300' : 'text-slate-400'
+                }`}
+              >
+                {shiftPointActive ? 'SHIFT' : 'RPM'}
+              </span>
+              <span
+                className={`font-mono-num font-bold ${
+                  shiftPointActive ? 'text-sky-100' : 'text-slate-200'
+                }`}
+              >
+                {displayRpm.toLocaleString()}
+              </span>
             </div>
           </div>
 
@@ -464,6 +615,25 @@ export const RaceHud: React.FC<RaceHudProps> = ({
             </div>
 
             <div className="flex items-center gap-1.5">
+              {typeof hud.trackTempC === 'number' && (() => {
+                const perf = getTimeOfDayPerformance(hud.timeOfDay);
+                const tempColor =
+                  hud.trackTempC >= 38
+                    ? 'text-amber-300 border-amber-400/35 bg-amber-500/10'
+                    : hud.trackTempC <= 22
+                      ? 'text-sky-300 border-sky-400/35 bg-sky-500/10'
+                      : 'text-slate-200 border-white/15 bg-white/5';
+                return (
+                  <span
+                    title={`${perf.label} (${hud.trackTempC}°C Track) · Grip ${formatPerfDelta(perf.gripMult)} · Power ${formatPerfDelta(perf.powerMult)} · Wear ${formatPerfDelta(perf.wearMult)}`}
+                    className={`px-1 py-[1px] rounded-[2px] border font-mono-num font-bold leading-none ${
+                      compact ? 'text-[7.5px]' : 'text-[8.5px]'
+                    } ${tempColor}`}
+                  >
+                    {hud.trackTempC}°C
+                  </span>
+                );
+              })()}
               <div
                 className="grid grid-cols-2 gap-[2px]"
                 title={hud.tireTemp.map((t, i) => `${TIRE_LABELS[i]} ${Math.round(t)}°C`).join(' · ')}
@@ -498,7 +668,8 @@ export const RaceHud: React.FC<RaceHudProps> = ({
         </div>
       </div>
     </div>
-  );
+    );
+  };
 
   const renderGantryAndAlerts = () => (
     <div className="flex flex-col items-center gap-1 min-w-0">
@@ -575,6 +746,75 @@ export const RaceHud: React.FC<RaceHudProps> = ({
       {!hud.wrongWay && !hud.offTrack && hud.slipstream && (
         <div className="hud-panel anim-alert-in rounded px-2.5 py-0.5 border-sky-400/70 text-sky-300 font-display font-semibold text-[11px] tracking-wider uppercase">
           Slipstream
+        </div>
+      )}
+      {hud.raceControlFlag && hud.raceControlFlag !== 'green' && (
+        <div
+          data-race-control-banner={hud.raceControlFlag}
+          className={`f1-tower-main anim-alert-in rounded-[3px] px-3 py-1 border flex items-center gap-2 text-[10.5px] sm:text-[11px] font-display font-bold uppercase tracking-wider shadow-[0_6px_20px_rgba(0,0,0,0.55)] ${
+            hud.raceControlFlag === 'ending'
+              ? 'border-emerald-400/80 text-emerald-200 bg-emerald-950/75'
+              : hud.raceControlOverDelta
+                ? 'border-red-500 text-red-200 bg-red-950/80'
+                : 'border-amber-400/85 text-amber-200 bg-amber-950/80'
+          }`}
+        >
+          <span
+            className={`px-1.5 py-[1px] rounded-[2px] text-[9.5px] font-bold tracking-widest ${
+              hud.raceControlFlag === 'ending'
+                ? 'bg-emerald-400 text-slate-950'
+                : 'bg-amber-400 text-slate-950'
+            }`}
+          >
+            {hud.raceControlFlag === 'vsc'
+              ? 'VSC'
+              : hud.raceControlFlag === 'sc'
+                ? 'SC'
+                : 'GREEN'}
+          </span>
+          <span className="whitespace-nowrap">
+            {hud.raceControlFlag === 'vsc'
+              ? 'Virtual Safety Car'
+              : hud.raceControlFlag === 'sc'
+                ? 'Safety Car'
+                : 'SC Ending · Get Ready'}
+          </span>
+          {typeof hud.raceControlTargetKmh === 'number' && hud.raceControlTargetKmh > 0 && hud.raceControlFlag !== 'ending' && (
+            <span className="font-mono-num text-[10px] text-white/90">
+              ≤{Math.round(hud.raceControlTargetKmh)} km/h
+            </span>
+          )}
+          {typeof hud.raceControlRemainingSec === 'number' && hud.raceControlRemainingSec > 0 && (
+            <span className="font-mono-num text-[10px] text-slate-300">
+              {Math.ceil(hud.raceControlRemainingSec)}s
+            </span>
+          )}
+          {hud.raceControlOverDelta && hud.raceControlFlag !== 'ending' && (
+            <span className="text-[9.5px] font-mono-num text-red-300">
+              SLOW DOWN
+            </span>
+          )}
+          {hud.raceControlFlag !== 'ending' && hud.totalLaps > 1 && (
+            <span className="hidden md:inline text-[9px] text-emerald-300/90">
+              · PIT BONUS
+            </span>
+          )}
+        </div>
+      )}
+      {hud.isQualifying && (
+        <div
+          data-qualifying-banner="true"
+          className="f1-tower-main anim-alert-in rounded-[3px] px-3 py-0.5 border border-cyan-400/65 text-cyan-200 flex items-center gap-2 text-[10.5px] font-display font-bold uppercase tracking-wider"
+        >
+          <span className="text-cyan-300">One-Shot Qualifying</span>
+          {typeof hud.qualifyingTargetMs === 'number' && hud.qualifyingTargetMs > 0 && (
+            <>
+              <span className="text-white/30">·</span>
+              <span className="font-mono-num text-white">
+                Target {formatLapTime(hud.qualifyingTargetMs)}
+              </span>
+            </>
+          )}
         </div>
       )}
       {hud.countdownStage === -2 && (
@@ -666,7 +906,7 @@ export const RaceHud: React.FC<RaceHudProps> = ({
                 {hud.totalLaps > 0 && (
                   <>
                     <span className="text-white/40">·</span>
-                    <span className="text-white/85">{hud.totalLaps} Laps</span>
+                    <span className="text-white/85">{hud.totalLaps} {hud.totalLaps === 1 ? 'Lap' : 'Laps'}</span>
                   </>
                 )}
               </div>
@@ -972,8 +1212,8 @@ export const RaceHud: React.FC<RaceHudProps> = ({
           {/* TOP-RIGHT: Sleek F1 Position / Lap Timer / S1-S2-S3 Bar + Utility Controls */}
           <div className={`flex flex-col items-end ${isShortLandscape ? 'gap-1' : 'gap-1.5'} ${isPortraitNarrow ? 'min-w-0 max-w-[calc(100vw-138px)]' : 'shrink-0'} anim-telemetry-right-in`}>
             <div
-              className={`f1-top-bar rounded-[2px] overflow-hidden ${
-                isShortLandscape ? 'w-[152px]' : isPortraitNarrow ? 'w-[168px] max-w-full' : 'w-[238px]'
+              className={`f1-top-bar rounded-[2px] overflow-hidden shrink-0 ${
+                isShortLandscape ? 'w-[180px]' : isPortraitNarrow ? 'w-[168px] max-w-full' : 'w-[238px]'
               }`}
             >
               <div
@@ -1001,7 +1241,7 @@ export const RaceHud: React.FC<RaceHudProps> = ({
                       </span>
                     </>
                   ) : (
-                    <span className="font-display font-semibold text-[10px] uppercase tracking-widest text-slate-300 truncate max-w-[74px]">
+                    <span className="font-display font-semibold text-[9.5px] uppercase tracking-wider text-slate-300 truncate max-w-[104px]">
                       {shortCircuitLabel || circuitName}
                     </span>
                   )}
@@ -1062,7 +1302,7 @@ export const RaceHud: React.FC<RaceHudProps> = ({
               </div>
             </div>
 
-            <div className={`flex items-center pointer-events-auto ${isPortraitNarrow ? 'gap-[2px] flex-nowrap' : isShortLandscape ? 'gap-[3px] flex-nowrap opacity-90' : 'gap-1'}`}>
+            <div className={`flex items-center shrink-0 pointer-events-auto ${isPortraitNarrow ? 'gap-[2px] flex-nowrap' : isShortLandscape ? 'gap-[3px] flex-nowrap opacity-90' : 'gap-1'}`}>
               <button
                 type="button"
                 tabIndex={-1}
@@ -1107,6 +1347,27 @@ export const RaceHud: React.FC<RaceHudProps> = ({
                 />
                 <span>{hud.assists === 'standard' ? 'AST' : 'PRO'}</span>
               </button>
+              {onToggleRacingLine && (
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  data-toggle-racing-line="true"
+                  title="Toggle dynamic racing line & braking zones"
+                  aria-label="Toggle dynamic racing line"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onToggleRacingLine();
+                  }}
+                  className={`f1-tower-main border h-6 sm:h-7 ${isPortraitNarrow ? 'px-1 text-[8.5px] gap-0.5' : 'px-1.5 text-[9.5px] gap-1'} rounded-[2px] flex items-center font-display font-bold uppercase tracking-wider cursor-pointer ${
+                    hud.racingLineEnabled !== false
+                      ? 'border-emerald-400/55 text-emerald-300 hover:border-emerald-300'
+                      : 'border-white/15 text-slate-400 hover:border-white/45 hover:text-slate-200'
+                  }`}
+                >
+                  <Route className="w-3 h-3 shrink-0" />
+                  <span className="hidden sm:inline">Line</span>
+                </button>
+              )}
               <button
                 type="button"
                 tabIndex={-1}

@@ -94,7 +94,7 @@ export function hasCustomLivery(
 }
 
 export function buildLiveryTextureKey(team: TeamLivery): string {
-  return `${team.id}|${team.primary.toLowerCase()}|${team.secondary.toLowerCase()}|${team.accent.toLowerCase()}|${team.paintFinish ?? 'gloss'}|${team.number}`;
+  return `${team.id}|${team.logoVariant ?? ''}|${team.chassisCode ?? ''}|${team.wingSpec ?? 'modern-2026'}|${team.primary.toLowerCase()}|${team.secondary.toLowerCase()}|${team.accent.toLowerCase()}|${team.paintFinish ?? 'gloss'}|${team.number}`;
 }
 
 export function buildLiverySignature(team: TeamLivery, compound: string): string {

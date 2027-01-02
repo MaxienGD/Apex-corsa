@@ -262,7 +262,15 @@ test('standard assist gently pulls drifting car back toward track centerline', (
 });
 
 test('car climbs and pitches smoothly on Monaco, Spa, and Interlagos inclines without vertical snapping', () => {
-  const hillyCircuits = CIRCUITS.filter((c) => c.id === 'monaco' || c.id === 'spa' || c.id === 'interlagos');
+  const hillyCircuits = CIRCUITS.filter(
+    (c) =>
+      c.id === 'monaco' ||
+      c.id === 'spa' ||
+      c.id === 'interlagos' ||
+      c.id === 'mugello' ||
+      c.id === 'nurburgring_gp' ||
+      c.id === 'nurburgring_nordschleife'
+  );
   assert.ok(hillyCircuits.length >= 3);
 
   for (const circuit of hillyCircuits) {

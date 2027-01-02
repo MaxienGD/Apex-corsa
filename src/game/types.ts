@@ -6,7 +6,25 @@ export type AssistMode = 'standard' | 'pro';
 export type DifficultyMode = 'rookie' | 'pro' | 'alien';
 export type CameraMode = 'chase' | 'tcam' | 'cockpit' | 'far';
 export type TireCompound = 'soft' | 'medium' | 'hard';
-export type CircuitId = 'monza' | 'monaco' | 'spa' | 'silverstone' | 'suzuka' | 'interlagos' | 'montreal' | 'singapore';
+export type CircuitId =
+  | 'monza'
+  | 'monaco'
+  | 'spa'
+  | 'silverstone'
+  | 'suzuka'
+  | 'interlagos'
+  | 'montreal'
+  | 'singapore'
+  | 'mugello'
+  | 'nurburgring_gp'
+  | 'nurburgring_sprint'
+  | 'nurburgring_nordschleife'
+  | 'nurburgring_combined'
+  | 'nurburgring_sudschleife'
+  | 'nurburgring_betonschleife'
+  | 'nurburgring_gesamtstrecke';
+export type { GraphicIntensity } from './graphicsSettings';
+import type { GraphicIntensity } from './graphicsSettings';
 
 export type PaintFinish = 'matte' | 'satin' | 'metallic' | 'gloss';
 export type WheelCoverStyle = 'alloy' | 'chrome' | 'dark' | 'chevron' | 'aero';
@@ -39,6 +57,9 @@ export interface TeamLivery {
   wheelCoverStyle?: WheelCoverStyle;
   noseTipColor?: string;
   mirrorColor?: string;
+  wingSpec?: 'modern-2026' | 'ground-effect' | 'classic-2020';
+  brandName?: string;
+  logoVariant?: 'audi' | 'kick-sauber';
 }
 
 export const TEAMS: TeamLivery[] = [
@@ -368,6 +389,12 @@ export interface RaceConfig {
   timeOfDay?: TimeOfDay;
   dynamicWeather?: boolean;
   ghostEnabled?: boolean;
+  modelId?: string;
+  racingLine?: boolean;
+  safetyCarEnabled?: boolean;
+  qualifyingMode?: boolean;
+  gridSlotOverride?: number;
+  graphicIntensity?: GraphicIntensity;
 }
 
 export interface StandingEntry {
@@ -472,6 +499,29 @@ export interface HudSnapshot {
   ghostLapMs?: number | null;
   timeOfDay?: TimeOfDay;
   isNight?: boolean;
+  trackTempC?: number;
+  airTempC?: number;
+  // Race control, qualifying, dynamic racing line & replay
+  racingLineEnabled?: boolean;
+  raceControlFlag?: 'green' | 'vsc' | 'sc' | 'ending';
+  raceControlReason?: string;
+  raceControlRemainingSec?: number;
+  raceControlTargetKmh?: number;
+  raceControlOverDelta?: boolean;
+  isQualifying?: boolean;
+  qualifyingTargetMs?: number | null;
+  qualifyingPlayerPosition?: number | null;
+  qualifyingStandings?: Array<{
+    id: string;
+    name: string;
+    code: string;
+    color: string;
+    isPlayer: boolean;
+    lapTimeMs: number;
+    position: number;
+    gapToPoleText: string;
+  }>;
+  replayFrameCount?: number;
 }
 
 export type PitPhase = 'none' | 'servicing' | 'released';

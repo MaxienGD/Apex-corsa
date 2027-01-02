@@ -1,0 +1,33 @@
+{
+  "id": "/",
+  "name": "Apex Corsa — 3D Formula 1 Racing",
+  "short_name": "Apex Corsa",
+  "description": "3D Formula 1 racing game combining iconic circuits, equal-performance team liveries, thermal tire physics, DRS, ERS, dynamic weather, and broadcast telemetry UI.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0a0d12",
+  "theme_color": "#e10600",
+  "categories": ["games", "sports", "racing"],
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

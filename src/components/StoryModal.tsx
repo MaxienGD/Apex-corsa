@@ -29,6 +29,11 @@ import {
   StoryEpisodeDef,
   StoryState,
 } from '../game/storyMode';
+import {
+  countStoryCompleted,
+  V10_STORY_CHAPTER1_TARGET,
+  V12_STORY_TOTAL_TARGET,
+} from '../game/audioSettings';
 
 interface StoryModalProps {
   story: StoryState;
@@ -226,6 +231,25 @@ export const StoryModal: React.FC<StoryModalProps> = ({
               </div>
               <div className="text-[10.5px] text-slate-400">{chapterMeta.subtitle}</div>
             </div>
+
+            {(() => {
+              const ch1Done = countStoryCompleted(story, V10_STORY_CHAPTER1_TARGET);
+              const totalDone = countStoryCompleted(story, V12_STORY_TOTAL_TARGET);
+              const v10Unlocked = ch1Done >= V10_STORY_CHAPTER1_TARGET;
+              const v12Unlocked = totalDone >= V12_STORY_TOTAL_TARGET;
+              return (
+                <div className="grid grid-cols-2 gap-1 px-0.5 text-[9.5px]">
+                  <div className={`rounded border px-1.5 py-1 flex items-center justify-between gap-1 ${v10Unlocked ? 'border-emerald-400/40 bg-emerald-500/10 text-emerald-200' : 'border-amber-400/25 bg-amber-500/[0.06] text-amber-200'}`}>
+                    <span className="font-display font-bold uppercase">V10</span>
+                    <span className="font-mono-num font-bold">{v10Unlocked ? 'OPEN' : `${ch1Done}/${V10_STORY_CHAPTER1_TARGET}`}</span>
+                  </div>
+                  <div className={`rounded border px-1.5 py-1 flex items-center justify-between gap-1 ${v12Unlocked ? 'border-emerald-400/40 bg-emerald-500/10 text-emerald-200' : 'border-purple-400/25 bg-purple-500/[0.06] text-purple-200'}`}>
+                    <span className="font-display font-bold uppercase">V12</span>
+                    <span className="font-mono-num font-bold">{v12Unlocked ? 'OPEN' : `${totalDone}/${V12_STORY_TOTAL_TARGET}`}</span>
+                  </div>
+                </div>
+              );
+            })()}
 
             <div className="flex flex-col gap-1.5">
               {chapterEpisodes.map((ep) => {

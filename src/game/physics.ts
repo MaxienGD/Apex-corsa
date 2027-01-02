@@ -1,7 +1,8 @@
 import { computeSlopeAngles, projectOntoTrack, sampleSurfaceAt, TrackData, wrapAngle, getSectorForT } from './trackMath';
 import { computeAeroEffects } from './pitStrategy';
 import { computeDynamicGripMultiplier } from './dynamicWeather';
-import { AssistMode, COMPOUND_META, DifficultyMode, TireCompound, WeatherMode } from './types';
+import { getTimeOfDayPerformance } from './timeOfDay';
+import { AssistMode, COMPOUND_META, DifficultyMode, TimeOfDay, TireCompound, WeatherMode } from './types';
 
 export interface CarInput {
   throttle: number; // 0..1
@@ -242,6 +243,7 @@ export function stepCarPhysics(
     slipstreamFactor?: number;
     wetness?: number;
     cloudCover?: number;
+    timeOfDay?: TimeOfDay;
   }
 ): PhysicsEvent[] {
   const events: PhysicsEvent[] = [];
@@ -255,6 +257,7 @@ export function stepCarPhysics(
   }
 
   const compoundMeta = COMPOUND_META[car.compound];
+  const todPerf = getTimeOfDayPerformance(opts.timeOfDay);
   const weatherGrip =
     typeof opts.wetness === 'number'
       ? computeDynamicGripMultiplier(opts.wetness, opts.cloudCover ?? 0)
@@ -291,8 +294,9 @@ export function stepCarPhysics(
   if (car.ersActive) {
     car.ers = Math.max(0, car.ers - dt * 0.22);
   } else {
-    // Regenerate during braking & slight natural MGU-H recovery
-    const regen = input.brake * dt * 0.14 + (input.throttle < 0.15 ? dt * 0.02 : dt * 0.008);
+    // Regenerate during braking & slight natural MGU-H recovery (cooler air boosts ERS efficiency)
+    const regen =
+      (input.brake * dt * 0.14 + (input.throttle < 0.15 ? dt * 0.02 : dt * 0.008)) * todPerf.ersCoolingMult;
     car.ers = Math.min(1, car.ers + regen);
   }
 
@@ -323,7 +327,9 @@ export function stepCarPhysics(
 
     // 1) Smart look-ahead braking assist (never fights manual braking)
     const minCornerSpeed = Math.min(sample.targetSpeed, nearS.targetSpeed, midS.targetSpeed, farS.targetSpeed * 1.06);
-    const weatherBrakeMod = opts.weather === 'wet' ? 0.88 : opts.weather === 'overcast' ? 0.96 : 1.0;
+    const weatherBrakeMod =
+      (opts.weather === 'wet' ? 0.88 : opts.weather === 'overcast' ? 0.96 : 1.0) *
+      Math.min(1.03, Math.sqrt(todPerf.gripMult));
     const safeSpeed = minCornerSpeed * 1.06 * weatherBrakeMod;
 
     if (fwdSpeed > safeSpeed && effBrake < 0.9) {
@@ -381,13 +387,20 @@ export function stepCarPhysics(
   const speedRatio = Math.max(0, fwdSpeed) / 92;
   const topSpeedBoost = (car.drsActive ? 5.8 : 0) + (car.ersActive ? 4.5 : 0) + slipstream * 4.2;
   const wingSpeedDeltaMs = aero.topSpeedDeltaKmh / 3.6;
-  const maxSpeed = 87.5 + topSpeedBoost + wingSpeedDeltaMs - (opts.weather === 'wet' ? 4.5 : 0);
+  const todSpeedDeltaMs = todPerf.maxSpeedDeltaKmh / 3.6;
+  const maxSpeed = 87.5 + topSpeedBoost + wingSpeedDeltaMs + todSpeedDeltaMs - (opts.weather === 'wet' ? 4.5 : 0);
 
-  const baseAccel = 34.5 * Math.pow(Math.max(0.22, 1 - speedRatio * 0.78), 0.7);
+  const baseAccel = 34.5 * Math.pow(Math.max(0.22, 1 - speedRatio * 0.78), 0.7) * todPerf.powerMult;
   const ersAccel = car.ersActive ? 6.8 : 0;
   const drsDragReduction = car.drsActive ? 0.74 : 1.0;
   const aeroDrag =
-    0.0031 * fwdSpeed * Math.abs(fwdSpeed) * aero.dragMult * drsDragReduction * (1 - slipstream * 0.24);
+    0.0031 *
+    fwdSpeed *
+    Math.abs(fwdSpeed) *
+    aero.dragMult *
+    todPerf.dragMult *
+    drsDragReduction *
+    (1 - slipstream * 0.24);
   const offTrackPenalty = useStandardAssist ? 0.38 : 0.72;
   const rollingDrag =
     fwdSpeed * 0.08 + (car.offTrack ? fwdSpeed * offTrackPenalty + Math.sign(fwdSpeed) * (useStandardAssist ? 2.4 : 4.2) : 0);
@@ -405,7 +418,8 @@ export function stepCarPhysics(
   if (effBrake > 0) {
     if (fwdSpeed > 1.2) {
       const absBoost = useStandardAssist ? 1.12 : 1.0;
-      const brakeForce = 32.0 * downforce * weatherGrip * effBrake * absBoost * (car.offTrack ? 0.68 : 1.0);
+      const brakeForce =
+        32.0 * downforce * weatherGrip * todPerf.gripMult * effBrake * absBoost * (car.offTrack ? 0.68 : 1.0);
       longAccel -= brakeForce;
     } else {
       // Reverse gear
@@ -439,7 +453,7 @@ export function stepCarPhysics(
   const desiredYawRate = -car.steerAngle * 4.55 * speedSteerScale * steerDir * aero.turnInMult;
 
   const surfaceGrip = car.offTrack ? (useStandardAssist ? 0.8 : 0.62) : car.onKerb ? 0.94 : 1.0;
-  const totalGrip = compoundMeta.grip * weatherGrip * thermalFactor * wearFactor * surfaceGrip;
+  const totalGrip = compoundMeta.grip * weatherGrip * todPerf.gripMult * thermalFactor * wearFactor * surfaceGrip;
 
   // Smooth yaw damping (ABS keeps steering sharp while braking in Standard mode)
   const yawAlpha = Math.min(1, dt * (useStandardAssist ? 16 : 10.5));
@@ -527,8 +541,9 @@ export function stepCarPhysics(
   const dirDot = newSinH * proj.sample.tx + newCosH * proj.sample.tz;
   car.wrongWay = fwdSpeed > 3 && dirDot < -0.35;
 
-  // Thermal tire model (FL, FR, RL, RR)
-  const ambientTemp = opts.weather === 'wet' ? 42 : opts.weather === 'overcast' ? 56 : 64;
+  // Thermal tire model (FL, FR, RL, RR) scaled by weather & time of day track temperature
+  const baseAmbientTemp = opts.weather === 'wet' ? 42 : opts.weather === 'overcast' ? 56 : 64;
+  const ambientTemp = Math.max(24, baseAmbientTemp + todPerf.ambientTempOffset);
   const cornerLoad = Math.abs(car.angularVel) * Math.min(1, absSpeed / 40);
   const turnSide = Math.sign(car.angularVel); // >0 turning left (loads right tires)
   const brakeLoad = effBrake * (absSpeed / 65);
@@ -543,12 +558,16 @@ export function stepCarPhysics(
         (isFront ? brakeLoad * 5.2 : driveLoad * 4.2) +
         car.slipAmount * 9.0 +
         (absSpeed / 85) * 2.2) *
-      (opts.weather === 'wet' ? 0.65 : 1.0);
+      (opts.weather === 'wet' ? 0.65 : 1.0) *
+      todPerf.tireHeatMult;
     const cooling = (car.tireTemp[w] - ambientTemp) * (0.045 + absSpeed * 0.0014);
     car.tireTemp[w] = Math.max(ambientTemp, Math.min(138, car.tireTemp[w] + (heatIn - cooling) * dt));
 
     const wearDelta =
-      (0.065 + car.slipAmount * 0.55 + cornerLoad * 0.14) * compoundMeta.wearRate * (opts.weather === 'wet' ? 0.75 : 1.0);
+      (0.065 + car.slipAmount * 0.55 + cornerLoad * 0.14) *
+      compoundMeta.wearRate *
+      (opts.weather === 'wet' ? 0.75 : 1.0) *
+      todPerf.wearMult;
     car.tireWear[w] = Math.max(15, car.tireWear[w] - wearDelta * dt);
   }
 
@@ -627,7 +646,8 @@ export function computeAiInput(
   ai: CarState,
   track: TrackData,
   allCars: CarState[],
-  weather: WeatherMode
+  weather: WeatherMode,
+  timeOfDay?: TimeOfDay
 ): CarInput {
   const samples = track.samples;
   const n = samples.length;
@@ -689,9 +709,10 @@ export function computeAiInput(
   // Heading error < 0 means target is to the right -> steer right (+1)
   const steer = Math.max(-1, Math.min(1, -headingErr * (ai.aiErrorTimer > 0 ? 1.85 : 2.4)));
 
-  // Speed planning with skill factor and strong wet-weather caution margin
+  // Speed planning with skill factor, weather, and time-of-day grip margin
   const weatherMod = isWet ? 0.80 : weather === 'overcast' ? 0.97 : 1.0;
-  const targetSpeed = Math.min(targetSample.targetSpeed, nextSample.targetSpeed) * ai.aiSkill * weatherMod;
+  const todGripMod = Math.min(1.03, Math.sqrt(getTimeOfDayPerformance(timeOfDay).gripMult));
+  const targetSpeed = Math.min(targetSample.targetSpeed, nextSample.targetSpeed) * ai.aiSkill * weatherMod * todGripMod;
 
   let throttle = 1.0;
   let brake = 0.0;

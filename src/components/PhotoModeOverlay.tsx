@@ -1,9 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Aperture,
   Camera,
+  Check,
   ChevronDown,
   ChevronUp,
+  Copy,
   Download,
   Eye,
   EyeOff,
@@ -17,6 +19,7 @@ import {
 } from 'lucide-react';
 import {
   formatApertureFStop,
+  formatPhotoPresetString,
   getPhotoFilterDef,
   PHOTO_FILTERS,
   PhotoPresetId,
@@ -60,8 +63,58 @@ export const PhotoModeOverlay: React.FC<PhotoModeOverlayProps> = ({
   const [panelCollapsed, setPanelCollapsed] = useState(false);
   const [flashActive, setFlashActive] = useState(false);
   const [lastShot, setLastShot] = useState<{ dataUrl: string; filename: string } | null>(null);
+  const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const copyTimerRef = useRef<number | null>(null);
 
   const filterDef = getPhotoFilterDef(settings.filter);
+
+  const copyPresetString = async () => {
+    const presetStr = formatPhotoPresetString(settings);
+    let ok = false;
+
+    if (navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(presetStr);
+        ok = true;
+      } catch {
+        ok = false;
+      }
+    }
+
+    if (!ok) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = presetStr;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.top = '-9999px';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {
+        ok = false;
+      }
+    }
+
+    setCopyStatus(ok ? 'copied' : 'failed');
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopyStatus('idle');
+      copyTimerRef.current = null;
+    }, 2000);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const triggerCapture = () => {
     const result = onCapture();
@@ -274,7 +327,7 @@ export const PhotoModeOverlay: React.FC<PhotoModeOverlayProps> = ({
               </div>
             </div>
 
-            {/* Right: Reset + Grid + Hide UI + Capture Shutter */}
+            {/* Right: Grid + Reset + Copy Preset + Hide UI + Capture Shutter */}
             <div className="flex items-center gap-1.5 pointer-events-auto ml-auto">
               <button
                 type="button"
@@ -297,6 +350,41 @@ export const PhotoModeOverlay: React.FC<PhotoModeOverlayProps> = ({
                 className="w-8 h-8 rounded border border-white/20 bg-[#0b0f17]/90 hover:border-white/50 text-slate-200 flex items-center justify-center cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                data-photo-copy="true"
+                title="Copy Photo Settings Preset"
+                aria-label={
+                  copyStatus === 'copied'
+                    ? 'Photo settings preset copied'
+                    : copyStatus === 'failed'
+                      ? 'Failed to copy photo settings preset'
+                      : 'Copy photo settings preset'
+                }
+                onClick={() => {
+                  void copyPresetString();
+                }}
+                className={`h-8 px-2.5 rounded border text-[10px] font-display font-bold uppercase tracking-wider flex items-center gap-1 cursor-pointer transition-colors ${
+                  copyStatus === 'copied'
+                    ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-300'
+                    : copyStatus === 'failed'
+                      ? 'border-rose-400/70 bg-rose-500/20 text-rose-300'
+                      : 'border-white/20 bg-[#0b0f17]/90 hover:border-white/50 text-slate-200'
+                }`}
+              >
+                {copyStatus === 'copied' ? (
+                  <Check className="w-3.5 h-3.5" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
+                <span className="hidden md:inline">
+                  {copyStatus === 'copied'
+                    ? 'Copied'
+                    : copyStatus === 'failed'
+                      ? 'Failed'
+                      : 'Copy'}
+                </span>
               </button>
               <button
                 type="button"

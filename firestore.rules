@@ -43,7 +43,24 @@ service cloud.firestore {
     }
 
     function isValidCircuitId(circuitId) {
-      return circuitId in ['monza', 'monaco', 'spa', 'silverstone', 'suzuka', 'interlagos', 'montreal', 'singapore'];
+      return circuitId in [
+        'monza',
+        'monaco',
+        'spa',
+        'silverstone',
+        'suzuka',
+        'interlagos',
+        'montreal',
+        'singapore',
+        'mugello',
+        'nurburgring_gp',
+        'nurburgring_sprint',
+        'nurburgring_nordschleife',
+        'nurburgring_combined',
+        'nurburgring_sudschleife',
+        'nurburgring_betonschleife',
+        'nurburgring_gesamtstrecke'
+      ];
     }
 
     function isValidWeather(weather) {
@@ -79,7 +96,7 @@ service cloud.firestore {
         && data.uid == userId
         && isValidUsername(data.username)
         && data.records is map
-        && data.records.size() <= 16
+        && data.records.size() <= 24
         && data.customLiveries is map
         && data.customLiveries.size() <= 20
         && isValidStoryState(data.storyState)
@@ -103,7 +120,7 @@ service cloud.firestore {
         && isValidUsername(data.username)
         && data.bestLapMs is number
         && data.bestLapMs >= 15000
-        && data.bestLapMs <= 600000
+        && data.bestLapMs <= 1200000
         && data.teamId is string
         && data.teamId.size() >= 1
         && data.teamId.size() <= 32

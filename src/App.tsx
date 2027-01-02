@@ -3,9 +3,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import { auth, googleProvider } from './firebase';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import {
   buildProgressFingerprint,
   deriveInitialUsername,
@@ -30,6 +31,7 @@ import {
   recordRoundResult,
 } from './game/championship';
 import { CIRCUITS, getCircuitById } from './game/circuits';
+import { applyYearModelToTeam } from './game/carModelsCatalog';
 import { CustomLiveriesMap, LiveryChannel, normalizeHexColor, resolveTeamLivery } from './game/livery';
 import { RaceEngine } from './game/raceEngine';
 import {
@@ -78,13 +80,31 @@ import {
   ActiveStoryChoicePrompt,
   StoryRadioHud,
 } from './components/StoryRadioHud';
+import { TelemetryReplayModal } from './components/TelemetryReplayModal';
 import { ScreenTransitionPhase, TransitionShutter } from './components/TransitionShutter';
+import { ReplayFrame } from './game/telemetryReplay';
 import {
   buildPhotoCssFilter,
   DEFAULT_PHOTO_SETTINGS,
   PhotoPresetId,
   PhotoSettings,
 } from './game/photoMode';
+import {
+  DEFAULT_GRAPHIC_INTENSITY,
+  GraphicIntensity,
+  loadGraphicIntensity,
+  saveGraphicIntensity,
+} from './game/graphicsSettings';
+import {
+  AudioSettings,
+  clampAudioSettings,
+  computeEngineUnlocks,
+  DEFAULT_AUDIO_SETTINGS,
+  ENGINE_TYPE_META,
+  loadAudioSettings,
+  resolveSelectableEngine,
+  saveAudioSettings,
+} from './game/audioSettings';
 
 const DEFAULT_CONFIG: RaceConfig = {
   circuitId: 'monza',
@@ -95,6 +115,9 @@ const DEFAULT_CONFIG: RaceConfig = {
   difficulty: 'pro',
   compound: 'soft',
   laps: 3,
+  racingLine: true,
+  safetyCarEnabled: true,
+  graphicIntensity: DEFAULT_GRAPHIC_INTENSITY,
 };
 
 export default function App() {
@@ -105,7 +128,10 @@ export default function App() {
   const transitionTimersRef = useRef<number[]>([]);
   const requestTitleViewRef = useRef<(view: 'menu' | 'garage') => void>(() => {});
 
-  const [config, setConfig] = useState<RaceConfig>(DEFAULT_CONFIG);
+  const [config, setConfig] = useState<RaceConfig>(() => ({
+    ...DEFAULT_CONFIG,
+    graphicIntensity: loadGraphicIntensity(),
+  }));
   const [gameState, setGameState] = useState<GameState>('title');
   const [titleView, setTitleView] = useState<'menu' | 'garage'>('menu');
   const [garageLaunching, setGarageLaunching] = useState(false);
@@ -147,6 +173,19 @@ export default function App() {
   const [syncError, setSyncError] = useState<string | null>(null);
 
   const [photoSettings, setPhotoSettings] = useState<PhotoSettings>(DEFAULT_PHOTO_SETTINGS);
+  const [replayOpen, setReplayOpen] = useState(false);
+  const [replayFrames, setReplayFrames] = useState<ReplayFrame[]>([]);
+
+  const [audioSettings, setAudioSettings] = useState<AudioSettings>(() => loadAudioSettings());
+  const audioSettingsRef = useRef<AudioSettings>(audioSettings);
+  const [engineUnlockToast, setEngineUnlockToast] = useState<string | null>(null);
+  const engineUnlockTimerRef = useRef<number>(0);
+
+  const engineUnlocks = useMemo(
+    () => computeEngineUnlocks(championship, storyState),
+    [championship, storyState]
+  );
+  const engineUnlocksRef = useRef(engineUnlocks);
 
   // Loading screen state tied to real RaceEngine milestones + first rendered frame
   const [loadProgress, setLoadProgress] = useState(8);
@@ -180,6 +219,32 @@ export default function App() {
   useEffect(() => {
     storyStateRef.current = storyState;
   }, [storyState]);
+
+  useEffect(() => {
+    audioSettingsRef.current = audioSettings;
+  }, [audioSettings]);
+
+  useEffect(() => {
+    engineUnlocksRef.current = engineUnlocks;
+    const safeEngine = resolveSelectableEngine(audioSettingsRef.current.engineType, engineUnlocks);
+    if (safeEngine !== audioSettingsRef.current.engineType) {
+      const next: AudioSettings = { ...audioSettingsRef.current, engineType: safeEngine };
+      audioSettingsRef.current = next;
+      setAudioSettings(next);
+      saveAudioSettings(next);
+      engineRef.current?.setAudioSettings(next);
+    } else {
+      engineRef.current?.setAudioSettings(audioSettingsRef.current);
+    }
+  }, [engineUnlocks]);
+
+  const showEngineUnlockToast = useCallback((message: string) => {
+    window.clearTimeout(engineUnlockTimerRef.current);
+    setEngineUnlockToast(message);
+    engineUnlockTimerRef.current = window.setTimeout(() => {
+      setEngineUnlockToast((curr) => (curr === message ? null : curr));
+    }, 5200);
+  }, []);
 
   const buildLocalPayload = useCallback(() => {
     return sanitizeProgressPayload({
@@ -459,7 +524,10 @@ export default function App() {
       let targetProgress = 8;
       let latestLabel = 'Preparing paddock telemetry';
 
-      engine = new RaceEngine(container, DEFAULT_CONFIG, {
+      engine = new RaceEngine(
+        container,
+        { ...DEFAULT_CONFIG, graphicIntensity: loadGraphicIntensity() },
+        {
         onHudUpdate: (snapshot) => setHud(snapshot),
         onStateChange: (nextState) => {
           setGameState(nextState);
@@ -499,11 +567,18 @@ export default function App() {
             const playerEntry = standings.find((s) => s.isPlayer);
             const pos = playerEntry?.position ?? standings.length;
             const epDef = getEpisodeByNumber(storyEpNum);
+            const prevUnlocks = computeEngineUnlocks(championshipRef.current, storyStateRef.current);
             const updatedStory = completeStoryEpisode(storyStateRef.current, storyEpNum, pos);
+            const nextUnlocks = computeEngineUnlocks(championshipRef.current, updatedStory);
             storyStateRef.current = updatedStory;
             setStoryState(updatedStory);
             saveStoryState(updatedStory);
             scheduleCloudSync();
+            if (!prevUnlocks.v12.unlocked && nextUnlocks.v12.unlocked) {
+              showEngineUnlockToast(`${ENGINE_TYPE_META.v12.label} Power Unit Unlocked`);
+            } else if (!prevUnlocks.v10.unlocked && nextUnlocks.v10.unlocked) {
+              showEngineUnlockToast(`${ENGINE_TYPE_META.v10.label} Power Unit Unlocked`);
+            }
             setActiveChoicePrompt(null);
             setFinishChampSummary(null);
             const epRec = updatedStory.episodes[storyEpNum];
@@ -529,12 +604,19 @@ export default function App() {
             setFinishChampSummary(null);
             return;
           }
+          const prevUnlocks = computeEngineUnlocks(activeSeason, storyStateRef.current);
           const updated = recordRoundResult(activeSeason, roundIdx, standings);
           if (updated === activeSeason) return;
+          const nextUnlocks = computeEngineUnlocks(updated, storyStateRef.current);
           championshipRef.current = updated;
           setChampionship(updated);
           saveChampionship(updated);
           scheduleCloudSync();
+          if (!prevUnlocks.v12.unlocked && nextUnlocks.v12.unlocked) {
+            showEngineUnlockToast(`${ENGINE_TYPE_META.v12.label} Power Unit Unlocked`);
+          } else if (!prevUnlocks.v10.unlocked && nextUnlocks.v10.unlocked) {
+            showEngineUnlockToast(`${ENGINE_TYPE_META.v10.label} Power Unit Unlocked`);
+          }
 
           const finishedRound = updated.rounds[roundIdx];
           const pointsByTeamCode: Record<string, { points: number; fastestLap: boolean }> = {};
@@ -608,6 +690,16 @@ export default function App() {
         },
       });
       engineRef.current = engine;
+      const safeEngine = resolveSelectableEngine(
+        audioSettingsRef.current.engineType,
+        engineUnlocksRef.current
+      );
+      const initialAudio =
+        safeEngine === audioSettingsRef.current.engineType
+          ? audioSettingsRef.current
+          : { ...audioSettingsRef.current, engineType: safeEngine };
+      audioSettingsRef.current = initialAudio;
+      engine.setAudioSettings(initialAudio);
 
       // Support ?autostart=1 to jump directly into active gameplay (skipping intro showcase)
       if (isAutostart) {
@@ -620,6 +712,7 @@ export default function App() {
       window.cancelAnimationFrame(bootRaf);
       window.clearTimeout(dismissTimer);
       window.clearTimeout(radioClearTimerRef.current);
+      window.clearTimeout(engineUnlockTimerRef.current);
       clearTransitionTimers();
       engine?.dispose();
       engineRef.current = null;
@@ -627,6 +720,9 @@ export default function App() {
   }, []);
 
   const handleConfigChange = (partial: Partial<RaceConfig>) => {
+    if (partial.graphicIntensity !== undefined) {
+      saveGraphicIntensity(partial.graphicIntensity);
+    }
     setConfig((prev) => {
       const next = { ...prev, ...partial };
       engineRef.current?.setConfig(partial);
@@ -720,9 +816,10 @@ export default function App() {
     const inPhase: ScreenTransitionPhase = isTT ? 'to-tt-in' : 'to-race-in';
 
     runGarageLaunchCutscene(outPhase, inPhase, null, () => {
+      setReplayOpen(false);
       const nextPartial: Partial<RaceConfig> = partial
-        ? { ...partial, mode, opponentTeamIds: undefined, story: undefined }
-        : { mode, opponentTeamIds: undefined, story: undefined };
+        ? { ...partial, mode, opponentTeamIds: undefined, story: undefined, qualifyingMode: false, gridSlotOverride: undefined }
+        : { mode, opponentTeamIds: undefined, story: undefined, qualifyingMode: false, gridSlotOverride: undefined };
       setConfig((prev) => {
         const next = { ...prev, ...nextPartial };
         engineRef.current?.setConfig(nextPartial);
@@ -731,6 +828,67 @@ export default function App() {
       engineRef.current?.startRace();
     });
   };
+
+  const handleStartQualifying = () => {
+    if (transitionBusyRef.current) return;
+    transitionBusyRef.current = true;
+    clearTransitionTimers();
+
+    activeChampRoundRef.current = null;
+    setFinishChampSummary(null);
+    activeStoryEpRef.current = null;
+    setActiveStoryEp(null);
+    setFinishStorySummary(null);
+    setReplayOpen(false);
+    resetStoryRuntimeOverlays();
+    engineRef.current?.setStoryGaragePreview(false);
+
+    runGarageLaunchCutscene('to-tt-out', 'to-tt-in', '#22d3ee', () => {
+      setConfig((prev) => ({
+        ...prev,
+        mode: 'race',
+        qualifyingMode: true,
+        gridSlotOverride: undefined,
+        opponentTeamIds: undefined,
+        story: undefined,
+      }));
+      engineRef.current?.startQualifying();
+    });
+  };
+
+  const handleStartFromQualifying = () => {
+    setReplayOpen(false);
+    resetStoryRuntimeOverlays();
+    setConfig((prev) => ({
+      ...prev,
+      mode: 'race',
+      qualifyingMode: false,
+    }));
+    engineRef.current?.startRaceFromQualifying();
+  };
+
+  const handleToggleRacingLine = () => {
+    const enabled = engineRef.current?.toggleRacingLine();
+    if (typeof enabled === 'boolean') {
+      setConfig((prev) => ({ ...prev, racingLine: enabled }));
+    }
+  };
+
+  const handleOpenReplay = () => {
+    const frames = engineRef.current?.getReplayFrames() ?? [];
+    setReplayFrames(frames);
+    setReplayOpen(true);
+    engineRef.current?.setReplayActive(true, 'chase');
+  };
+
+  const handleCloseReplay = useCallback(() => {
+    setReplayOpen(false);
+    engineRef.current?.setReplayActive(false);
+  }, []);
+
+  const handleScrubReplay = useCallback((timeMs: number, cameraMode: 'chase' | 'orbit') => {
+    engineRef.current?.applyReplayTime(timeMs, cameraMode);
+  }, []);
 
   const launchChampionshipRound = (season: ChampionshipSeason, roundIndex: number) => {
     if (transitionBusyRef.current) return;
@@ -763,6 +921,8 @@ export default function App() {
         laps: season.laps,
         opponentTeamIds: getOpponentTeamIds(season),
         story: undefined,
+        qualifyingMode: false,
+        gridSlotOverride: undefined,
       };
       setConfig((prev) => {
         const next = { ...prev, ...nextPartial };
@@ -891,6 +1051,8 @@ export default function App() {
         compound: ep.compound,
         laps: ep.laps,
         opponentTeamIds: undefined,
+        qualifyingMode: false,
+        gridSlotOverride: undefined,
         story: {
           episodeNumber: ep.episodeNumber,
           episodeTitle: ep.shortTitle,
@@ -937,7 +1099,14 @@ export default function App() {
     }
     const idx = CIRCUITS.findIndex((c) => c.id === config.circuitId);
     const nextCircuit = CIRCUITS[(idx + 1) % CIRCUITS.length];
-    handleConfigChange({ circuitId: nextCircuit.id, laps: nextCircuit.defaultLaps, opponentTeamIds: undefined, story: undefined });
+    handleConfigChange({
+      circuitId: nextCircuit.id,
+      laps: nextCircuit.defaultLaps,
+      opponentTeamIds: undefined,
+      story: undefined,
+      qualifyingMode: false,
+      gridSlotOverride: undefined,
+    });
     engineRef.current?.startRace();
   };
 
@@ -948,6 +1117,24 @@ export default function App() {
   const handleToggleMute = () => {
     engineRef.current?.toggleMute();
   };
+
+  const handleChangeAudioSettings = useCallback((partial: Partial<AudioSettings>) => {
+    const merged = clampAudioSettings({ ...audioSettingsRef.current, ...partial });
+    const safeEngine = resolveSelectableEngine(merged.engineType, engineUnlocksRef.current);
+    const next: AudioSettings = { ...merged, engineType: safeEngine };
+    audioSettingsRef.current = next;
+    setAudioSettings(next);
+    saveAudioSettings(next);
+    engineRef.current?.setAudioSettings(next);
+  }, []);
+
+  const handleResetAudioSettings = useCallback(() => {
+    handleChangeAudioSettings(DEFAULT_AUDIO_SETTINGS);
+  }, [handleChangeAudioSettings]);
+
+  const handlePreviewAudioRev = useCallback(() => {
+    engineRef.current?.previewAudioRev();
+  }, []);
 
   const handleStoryTabChange = useCallback((active: boolean) => {
     engineRef.current?.setStoryGaragePreview(active);
@@ -1005,6 +1192,8 @@ export default function App() {
     transitionBusyRef.current = true;
     clearTransitionTimers();
 
+    setReplayOpen(false);
+    engineRef.current?.setReplayActive(false);
     setTransitionPhase('to-menu-out');
     resetStoryRuntimeOverlays();
     engineRef.current?.beginTitleCameraExit('menu');
@@ -1036,6 +1225,8 @@ export default function App() {
     transitionBusyRef.current = true;
     clearTransitionTimers();
 
+    setReplayOpen(false);
+    engineRef.current?.setReplayActive(false);
     setTransitionPhase('to-garage-out');
     resetStoryRuntimeOverlays();
     engineRef.current?.beginTitleCameraExit('garage');
@@ -1089,7 +1280,8 @@ export default function App() {
 
   const activeCircuit = getCircuitById(config.circuitId);
   const baseTeam = TEAMS.find((t) => t.id === config.teamId) ?? TEAMS[0];
-  const activeTeam = resolveTeamLivery(baseTeam, customLiveries[baseTeam.id]);
+  const modelTeam = applyYearModelToTeam(baseTeam, config.modelId);
+  const activeTeam = resolveTeamLivery(modelTeam, customLiveries[baseTeam.id]);
   const canvasFilter =
     gameState === 'photo' ? buildPhotoCssFilter(photoSettings) : undefined;
 
@@ -1119,6 +1311,11 @@ export default function App() {
           story={storyState}
           musicMuted={hud?.musicMuted ?? false}
           sfxMuted={hud?.muted ?? false}
+          audioSettings={audioSettings}
+          engineUnlocks={engineUnlocks}
+          onChangeAudioSettings={handleChangeAudioSettings}
+          onPreviewAudioRev={handlePreviewAudioRev}
+          onResetAudioSettings={handleResetAudioSettings}
           onSetTitleView={handleSetTitleView}
           onToggleMusic={handleToggleMusic}
           onToggleMute={handleToggleMute}
@@ -1126,6 +1323,7 @@ export default function App() {
           onUpdateLiveryColor={handleUpdateLiveryColor}
           onResetLivery={handleResetLivery}
           onStartMode={handleStartMode}
+          onStartQualifying={handleStartQualifying}
           onStartChampionship={handleStartChampionship}
           onRaceChampionshipRound={handleRaceChampionshipRound}
           onOpenStandings={() => setStandingsOpen(true)}
@@ -1145,7 +1343,7 @@ export default function App() {
         />
       )}
 
-      {(gameState === 'playing' || gameState === 'paused' || gameState === 'gameover') && hud && (
+      {!replayOpen && (gameState === 'playing' || gameState === 'paused' || gameState === 'gameover') && hud && (
         <RaceHud
           hud={hud}
           circuitName={config.story ? config.story.venueLabel : activeCircuit.name}
@@ -1174,6 +1372,7 @@ export default function App() {
           onToggleMusic={handleToggleMusic}
           onCycleCamera={() => engineRef.current?.cycleCamera()}
           onToggleGhost={() => engineRef.current?.toggleGhost()}
+          onToggleRacingLine={handleToggleRacingLine}
           onSkipIntro={() => engineRef.current?.skipPreRaceIntro()}
           onToggleAssists={() => engineRef.current?.toggleAssists()}
           onOpenPhotoMode={handleOpenPhotoMode}
@@ -1206,10 +1405,25 @@ export default function App() {
         />
       )}
 
-      {gameState === 'paused' && (
+      {!replayOpen && gameState === 'paused' && (
         <PauseModal
+          graphicIntensity={config.graphicIntensity ?? DEFAULT_GRAPHIC_INTENSITY}
+          onChangeGraphicIntensity={(level: GraphicIntensity) =>
+            handleConfigChange({ graphicIntensity: level })
+          }
+          audioSettings={audioSettings}
+          engineUnlocks={engineUnlocks}
+          sfxMuted={hud?.muted ?? false}
+          musicMuted={hud?.musicMuted ?? false}
+          onChangeAudioSettings={handleChangeAudioSettings}
+          onToggleMute={handleToggleMute}
+          onToggleMusic={handleToggleMusic}
+          onPreviewAudioRev={handlePreviewAudioRev}
+          onResetAudioSettings={handleResetAudioSettings}
           onResume={() => engineRef.current?.togglePause()}
           onPhotoMode={handleOpenPhotoMode}
+          onOpenReplay={handleOpenReplay}
+          replayAvailable={(hud?.replayFrameCount ?? 0) >= 2}
           onRestart={() => {
             resetStoryRuntimeOverlays();
             engineRef.current?.startRace();
@@ -1218,13 +1432,16 @@ export default function App() {
         />
       )}
 
-      {gameState === 'gameover' && hud && (
+      {!replayOpen && gameState === 'gameover' && hud && (
         <FinishModal
           hud={hud}
           circuitName={config.story ? config.story.venueLabel : activeCircuit.name}
           hasNextCircuit={CIRCUITS.length > 1}
           championshipSummary={finishChampSummary}
           storySummary={finishStorySummary}
+          replayAvailable={(hud?.replayFrameCount ?? 0) >= 2}
+          onOpenReplay={handleOpenReplay}
+          onStartFromQualifying={handleStartFromQualifying}
           onOpenStandings={championship ? () => setStandingsOpen(true) : undefined}
           onOpenStory={activeStoryEp !== null ? () => setStoryOpen(true) : undefined}
           onReplay={() => {
@@ -1233,6 +1450,14 @@ export default function App() {
           }}
           onNextCircuit={handleNextCircuit}
           onTitle={handleReturnToGarage}
+        />
+      )}
+
+      {replayOpen && (
+        <TelemetryReplayModal
+          frames={replayFrames}
+          onScrub={handleScrubReplay}
+          onClose={handleCloseReplay}
         />
       )}
 
@@ -1298,6 +1523,19 @@ export default function App() {
         circuitName={activeCircuit.name}
         visible={loadingVisible}
       />
+
+      {engineUnlockToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="engine-unlock-toast"
+          className="fixed top-4 left-1/2 -translate-x-1/2 z-[120] pointer-events-none px-4 py-2 rounded-full bg-amber-500/20 border border-amber-400/60 backdrop-blur-md text-amber-100 text-xs font-extrabold tracking-widest uppercase shadow-[0_10px_28px_rgba(245,158,11,0.28)] whitespace-nowrap"
+        >
+          ★ {engineUnlockToast} — Tune in Audio
+        </div>
+      )}
+
+      <OfflineIndicator />
     </div>
   );
 }

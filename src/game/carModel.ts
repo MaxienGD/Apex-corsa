@@ -10,6 +10,7 @@ import {
   getLiveryTextureBundle,
   LiveryTextureBundle,
 } from './liveryTextures';
+import { createCarbonNormalMap } from './pbrMaterials';
 
 export interface CarMeshRig {
   root: THREE.Group;
@@ -23,6 +24,9 @@ export interface CarMeshRig {
   exhaustFlameGroup: THREE.Group;
   exhaustHeatMat: THREE.MeshBasicMaterial;
   shadowMesh: THREE.Mesh;
+  shadowMat: THREE.MeshBasicMaterial;
+  secondaryShadowMesh: THREE.Mesh;
+  secondaryShadowMat: THREE.MeshBasicMaterial;
   steeringWheelGroup?: THREE.Group;
   shiftLedMats?: THREE.MeshBasicMaterial[];
   brakeGlowMat?: THREE.MeshStandardMaterial;
@@ -41,7 +45,9 @@ export interface SharedCarAssets {
   darkIntakeMat: THREE.MeshStandardMaterial;
   tcamYellowMat: THREE.MeshStandardMaterial;
   shadowMat: THREE.MeshBasicMaterial;
+  carbonTex: THREE.CanvasTexture;
   carbonBumpTex: THREE.CanvasTexture;
+  carbonNormalTex: THREE.DataTexture;
   brushedMetalTex: THREE.CanvasTexture;
   brakeRotorTex: THREE.CanvasTexture;
   wheelFrontGeo: THREE.LatheGeometry;
@@ -66,6 +72,7 @@ export function createSharedCarAssets(
 ): SharedCarAssets {
   const aniso = Math.max(4, carbonTex.anisotropy || 4);
   const carbonBumpTex = createCarbonBumpTexture(aniso);
+  const carbonNormalTex = createCarbonNormalMap(aniso);
   const brushedMetalTex = createBrushedMetalTexture(aniso);
   const brakeRotorTex = createBrakeRotorTexture(aniso);
 
@@ -95,15 +102,15 @@ export function createSharedCarAssets(
 
   return {
     carbonMat: new THREE.MeshPhysicalMaterial({
-      color: 0x141820,
+      color: 0x3b424f,
       map: carbonTex,
-      bumpMap: carbonBumpTex,
-      bumpScale: 0.012,
-      roughness: 0.46,
-      metalness: 0.24,
-      clearcoat: 0.28,
-      clearcoatRoughness: 0.34,
-      envMapIntensity: 0.78,
+      normalMap: carbonNormalTex,
+      normalScale: new THREE.Vector2(1.35, 1.35),
+      roughness: 0.34,
+      metalness: 0.34,
+      clearcoat: 0.84,
+      clearcoatRoughness: 0.12,
+      envMapIntensity: 1.35,
     }),
     rubberMat: new THREE.MeshStandardMaterial({
       color: 0x16171b,
@@ -116,6 +123,7 @@ export function createSharedCarAssets(
       bumpScale: 0.006,
       roughness: 0.22,
       metalness: 0.94,
+      envMapIntensity: 1.35,
     }),
     chromeMat: new THREE.MeshStandardMaterial({
       color: 0xeef2f6,
@@ -141,6 +149,7 @@ export function createSharedCarAssets(
       map: wheelRimTex,
       roughness: 0.24,
       metalness: 0.82,
+      envMapIntensity: 1.25,
     }),
     darkIntakeMat: new THREE.MeshStandardMaterial({
       color: 0x05070a,
@@ -155,10 +164,12 @@ export function createSharedCarAssets(
     shadowMat: new THREE.MeshBasicMaterial({
       map: shadowTex,
       transparent: true,
-      opacity: 0.68,
+      opacity: 0.72,
       depthWrite: false,
     }),
+    carbonTex,
     carbonBumpTex,
+    carbonNormalTex,
     brushedMetalTex,
     brakeRotorTex,
     wheelFrontGeo: createTireLathe(0.355, 0.215, 0.325),
@@ -721,16 +732,23 @@ export function buildF1CarMesh(
   const isMcLaren = team.id === 'papaya';
   const airboxStyle = team.airboxStyle ?? (team.airboxBrand === 'duracell' ? 'duracell' : 'standard');
   const rwAccentHex = team.rearWingAccent ?? team.accent;
-  const paintClearcoat = team.clearcoat ?? (team.paintFinish === 'matte' ? 0.08 : team.paintFinish === 'satin' ? 0.48 : 1.0);
-  const paintClearcoatRough = team.clearcoatRoughness ?? (team.paintFinish === 'matte' ? 0.5 : team.paintFinish === 'satin' ? 0.2 : 0.02);
-  const paintEnvIntensity = getFinishEnvIntensity(team.paintFinish);
+  const isMattePaint = team.paintFinish === 'matte';
+  const paintClearcoat =
+    team.clearcoat ?? (isMattePaint ? 0.16 : team.paintFinish === 'satin' ? 0.62 : 1.0);
+  const paintClearcoatRough =
+    team.clearcoatRoughness ?? (isMattePaint ? 0.42 : team.paintFinish === 'satin' ? 0.16 : 0.02);
+  const paintMetallic = isMattePaint ? Math.max(0.24, team.metallic) : Math.max(0.46, team.metallic);
+  const paintRoughness = isMattePaint ? Math.max(0.38, team.roughness) : Math.min(0.24, team.roughness);
+  const paintEnvIntensity = isMattePaint
+    ? Math.max(0.95, getFinishEnvIntensity(team.paintFinish))
+    : Math.max(1.42, getFinishEnvIntensity(team.paintFinish));
 
   const paintMat = makeCarMat({
     color: new THREE.Color(team.primary),
-    roughness: team.roughness,
-    metalness: team.metallic,
-    clearcoat: paintClearcoat,
-    clearcoatRoughness: paintClearcoatRough,
+    roughness: paintRoughness,
+    metalness: paintMetallic,
+    clearcoat: isMattePaint ? paintClearcoat : Math.max(0.95, paintClearcoat),
+    clearcoatRoughness: isMattePaint ? paintClearcoatRough : Math.min(0.04, paintClearcoatRough),
     envMapIntensity: paintEnvIntensity,
   });
 
@@ -899,12 +917,21 @@ export function buildF1CarMesh(
     clearcoatRoughness: 0.07,
   });
 
+  const wingBaseColor = new THREE.Color(team.wing);
+  const wingLum = wingBaseColor.r * 0.299 + wingBaseColor.g * 0.587 + wingBaseColor.b * 0.114;
+  if (wingLum < 0.14) {
+    wingBaseColor.set('#3f4654');
+  }
   const wingMat = makeCarMat({
-    color: new THREE.Color(team.wing),
-    roughness: 0.36,
-    metalness: 0.32,
-    clearcoat: 0.38,
-    clearcoatRoughness: 0.24,
+    color: wingBaseColor,
+    map: assets.carbonTex,
+    normalMap: assets.carbonNormalTex,
+    normalScale: new THREE.Vector2(1.15, 1.15),
+    roughness: 0.3,
+    metalness: 0.36,
+    clearcoat: 0.82,
+    clearcoatRoughness: 0.12,
+    envMapIntensity: 1.32,
   });
 
   const haloMat = team.haloMetal
@@ -1247,67 +1274,118 @@ export function buildF1CarMesh(
   }
 
   // =====================================================================
-  // 3. CONCEPT 1 GULL-WING MULTI-ELEMENT CURVED FRONT WING & ENDPLATES
+  // 3. SCULPTED MULTI-ELEMENT ACTIVE-AERO FRONT WING & CURVED ENDPLATES
   // =====================================================================
+  const wingSpec = team.wingSpec ?? 'modern-2026';
+  const isClassicWing = wingSpec === 'classic-2020';
+  const fwSpan = isClassicWing ? 1.03 : 1.0;
+
   // Element 1: Broad swept gull-wing carbon mainplane dipping under the nose
   const fwMainGeo = trackD(
-    buildGullWingElement(1.01, 0.42, 0.28, 0.022, 2.38, -0.34, 0.118, 0.028, 0.145, 0.05, 30)
+    buildGullWingElement(fwSpan, 0.43, 0.29, 0.022, 2.39, isClassicWing ? -0.22 : -0.35, 0.116, 0.026, 0.144, 0.055, 32)
   );
   bodyGroup.add(setShadow(new THREE.Mesh(fwMainGeo, wingMat)));
 
-  // Element 2: Swept painted upper flap cascading cleanly above mainplane (BWT pink on Alpine, heritage blue on Red Bull)
+  // Element 2: Primary sculpted mid-flap cascading above mainplane
   const fwFlap1Geo = trackD(
-    buildGullWingElement(0.99, 0.28, 0.22, 0.02, 2.18, -0.28, 0.165, 0.044, 0.19, 0.19, 28)
+    buildGullWingElement(fwSpan - 0.015, 0.29, 0.23, 0.019, 2.21, isClassicWing ? -0.18 : -0.30, 0.156, 0.038, 0.182, 0.15, 30)
   );
   bodyGroup.add(setShadow(new THREE.Mesh(fwFlap1Geo, isAlpine ? accentMat : paintMat)));
 
-  // Element 3: Upper accent trailing trim flap (keep Ferrari Rosso Corsa red, Red Bull deep crimson-navy)
-  const fwFlap2Geo = trackD(
-    buildGullWingElement(0.97, 0.18, 0.16, 0.016, 2.02, -0.24, 0.215, 0.048, 0.24, 0.28, 28)
+  // Element 3: Intermediate slot-gap flap
+  const fwFlapMidGeo = trackD(
+    buildGullWingElement(fwSpan - 0.025, 0.21, 0.17, 0.016, 2.08, isClassicWing ? -0.15 : -0.26, 0.194, 0.044, 0.218, 0.22, 28)
   );
-  bodyGroup.add(setShadow(new THREE.Mesh(fwFlap2Geo, isRedBull ? wingMat : isFerrari ? paintMat : accentMat)));
+  bodyGroup.add(setShadow(new THREE.Mesh(fwFlapMidGeo, isRedBull ? paintMat : isFerrari ? paintMat : secondaryMat)));
 
-  // Concept 1 sleek low-profile swept front wing endplates (curved gracefully down, no chunky tall fins)
+  // Element 4: Upper trailing-edge Gurney flap trim
+  const fwFlap2Geo = trackD(
+    buildGullWingElement(fwSpan - 0.038, 0.145, 0.125, 0.013, 1.96, isClassicWing ? -0.13 : -0.22, 0.232, 0.046, 0.254, 0.29, 28)
+  );
+  bodyGroup.add(setShadow(new THREE.Mesh(fwFlap2Geo, isRedBull ? wingMat : isFerrari ? secondaryMat : accentMat)));
+
+  // Swept curved front wing endplates (flared outward active-aero profile for 2026/ground-effect; crisper vertical for 2020)
   const fwEndShape = new THREE.Shape();
-  fwEndShape.moveTo(2.26, 0.11);
-  fwEndShape.quadraticCurveTo(2.22, 0.245, 2.02, 0.27);
-  fwEndShape.lineTo(1.78, 0.255);
-  fwEndShape.quadraticCurveTo(1.74, 0.17, 1.79, 0.11);
+  if (isClassicWing) {
+    fwEndShape.moveTo(2.34, 0.108);
+    fwEndShape.lineTo(2.26, 0.27);
+    fwEndShape.lineTo(1.77, 0.285);
+    fwEndShape.lineTo(1.74, 0.108);
+  } else {
+    fwEndShape.moveTo(2.28, 0.106);
+    fwEndShape.quadraticCurveTo(2.24, 0.258, 2.01, 0.282);
+    fwEndShape.lineTo(1.75, 0.268);
+    fwEndShape.quadraticCurveTo(1.70, 0.175, 1.77, 0.106);
+  }
   fwEndShape.closePath();
-  const fwEndGeo = makeSideExtrude(fwEndShape, 0.024, 0.007, 16);
+  const fwEndGeo = makeSideExtrude(fwEndShape, 0.022, 0.007, 18);
 
   for (const s of [-1, 1]) {
     const epMat = isCadillac && s < 0 ? leftHullMat : paintMat;
+    const fwEndPivot = new THREE.Group();
+    fwEndPivot.position.set(s * (fwSpan - 0.004), 0.19, 0);
+    fwEndPivot.rotation.y = s * (isClassicWing ? -0.02 : -0.055);
+    fwEndPivot.rotation.z = s * (isClassicWing ? 0.0 : -0.065);
+    bodyGroup.add(fwEndPivot);
+
     const ep = setShadow(new THREE.Mesh(fwEndGeo, epMat));
-    ep.position.set(s * 1.0, 0, 0);
-    ep.rotation.y = s * -0.055;
-    bodyGroup.add(ep);
+    ep.position.set(0, -0.19, 0);
+    fwEndPivot.add(ep);
 
-    // Outward curved footplate scroll & diveplane blade
-    const diveplane = new THREE.Mesh(
-      trackD(new THREE.BoxGeometry(0.056, 0.014, 0.28)),
-      isRedBull ? secondaryMat : accentMat
+    // Rolled outer footplate lip hugging lower outer edge of the endplate
+    const footCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(s * 0.012, -0.072, 2.25),
+      new THREE.Vector3(s * 0.024, -0.075, 2.02),
+      new THREE.Vector3(s * 0.028, -0.062, 1.78),
+    ]);
+    fwEndPivot.add(
+      new THREE.Mesh(trackD(new THREE.TubeGeometry(footCurve, 14, 0.012, 6, false)), assets.carbonMat)
     );
-    diveplane.position.set(s * 1.026, 0.195, 1.98);
-    diveplane.rotation.z = s * 0.22;
-    diveplane.rotation.x = 0.1;
-    bodyGroup.add(diveplane);
 
-    // Twin sleek wing-to-nose mounting pylons
-    const pylon = setShadow(new THREE.Mesh(trackD(new THREE.BoxGeometry(0.024, 0.125, 0.18)), assets.carbonMat));
-    pylon.position.set(s * 0.095, 0.17, 2.24);
+    // Sculpted diveplane fins attached flush to outer endplate face
+    const diveCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(s * 0.014, 0.004, 2.13),
+      new THREE.Vector3(s * 0.042, 0.020, 1.98),
+      new THREE.Vector3(s * 0.026, 0.036, 1.82),
+    ]);
+    fwEndPivot.add(
+      new THREE.Mesh(
+        trackD(new THREE.TubeGeometry(diveCurve, 12, 0.011, 6, false)),
+        isRedBull ? secondaryMat : accentMat
+      )
+    );
+    if (!isClassicWing) {
+      const diveUpper = new THREE.Mesh(
+        trackD(new THREE.BoxGeometry(0.042, 0.01, 0.21)),
+        assets.carbonMat
+      );
+      diveUpper.position.set(s * 0.022, 0.052, 1.95);
+      diveUpper.rotation.z = s * 0.22;
+      diveUpper.rotation.x = 0.14;
+      fwEndPivot.add(diveUpper);
+    }
+
+    // Twin sculpted wing-to-nose mounting pylons with swept trailing edge
+    const pylonShape = new THREE.Shape();
+    pylonShape.moveTo(2.34, 0.12);
+    pylonShape.lineTo(2.32, 0.235);
+    pylonShape.lineTo(2.08, 0.25);
+    pylonShape.lineTo(2.14, 0.12);
+    pylonShape.closePath();
+    const pylon = setShadow(new THREE.Mesh(makeSideExtrude(pylonShape, 0.02, 0.004, 8), assets.carbonMat));
+    pylon.position.set(s * 0.095, 0, 0);
     bodyGroup.add(pylon);
 
-    // Machined titanium front-wing flap adjuster stay brackets & slot-gap separators
-    for (const bx of [0.34, 0.68]) {
-      const adj = new THREE.Mesh(trackD(new THREE.BoxGeometry(0.013, 0.115, 0.042)), assets.titaniumMat);
-      adj.position.set(s * bx, 0.178, 2.18 - bx * 0.18);
-      adj.rotation.x = 0.24;
+    // Machined titanium front-wing slot-gap separators & flap adjuster stays (3 per side)
+    for (const bx of [0.28, 0.54, 0.78]) {
+      const adj = new THREE.Mesh(trackD(new THREE.BoxGeometry(0.011, 0.132, 0.036)), assets.titaniumMat);
+      adj.position.set(s * bx, 0.184, 2.2 - bx * 0.19);
+      adj.rotation.x = 0.28;
       bodyGroup.add(adj);
     }
     const fwFastener = new THREE.Mesh(trackD(new THREE.CylinderGeometry(0.008, 0.008, 0.03, 6)), assets.chromeMat);
     fwFastener.rotation.z = Math.PI / 2;
-    fwFastener.position.set(s * 1.005, 0.23, 2.02);
+    fwFastener.position.set(s * (fwSpan + 0.006), 0.23, 2.01);
     bodyGroup.add(fwFastener);
 
     // Sleek flush-mounted twin front LED headlight blade
@@ -1694,25 +1772,26 @@ export function buildF1CarMesh(
   bodyGroup.add(browStrip);
 
   // =====================================================================
-  // 7. SWAN-NECK AIRFOIL DRS REAR WING, BEAM WING & ROUNDED ENDPLATES
+  // 7. ROLLED-TIP SCULPTED DRS REAR WING, GULL BEAM WING & CURVED ENDPLATES
   // =====================================================================
+  const rwMainMat = isRedBull ? wingMat : team.rearWingAccent ? rearWingAccentMat : secondaryMat;
   for (const s of [-1, 1]) {
     const pylonCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(s * 0.09, 0.34, -1.78),
-      new THREE.Vector3(s * 0.11, 0.68, -1.9),
-      new THREE.Vector3(s * 0.12, 0.85, -1.97),
-      new THREE.Vector3(s * 0.12, 0.77, -2.03),
+      new THREE.Vector3(s * 0.078, 0.34, -1.78),
+      new THREE.Vector3(s * 0.096, 0.64, -1.89),
+      new THREE.Vector3(s * 0.105, 0.85, -1.97),
+      new THREE.Vector3(s * 0.105, 0.76, -2.04),
     ]);
-    bodyGroup.add(setShadow(new THREE.Mesh(trackD(new THREE.TubeGeometry(pylonCurve, 14, 0.022, 8, false)), assets.carbonMat)));
+    bodyGroup.add(setShadow(new THREE.Mesh(trackD(new THREE.TubeGeometry(pylonCurve, 16, 0.02, 8, false)), assets.carbonMat)));
   }
 
-  const drsPod = new THREE.Mesh(trackD(new THREE.BoxGeometry(0.068, 0.075, 0.22)), isRedBull ? assets.carbonMat : secondaryMat);
+  const drsPod = new THREE.Mesh(trackD(new THREE.BoxGeometry(0.068, 0.078, 0.22)), isRedBull ? assets.carbonMat : secondaryMat);
   drsPod.position.set(0, 0.865, -2.03);
   bodyGroup.add(drsPod);
 
-  // Articulated metallic DRS actuator pushrod & twin rear-wing flap pivot brackets
-  const drsRod = new THREE.Mesh(trackD(new THREE.CylinderGeometry(0.01, 0.01, 0.125, 10)), assets.chromeMat);
-  drsRod.position.set(0, 0.915, -2.08);
+  // Articulated metallic DRS actuator pushrod & twin flap pivot hinges
+  const drsRod = new THREE.Mesh(trackD(new THREE.CylinderGeometry(0.01, 0.01, 0.13, 10)), assets.chromeMat);
+  drsRod.position.set(0, 0.916, -2.08);
   drsRod.rotation.x = -0.22;
   bodyGroup.add(drsRod);
   for (const s of [-1, 1]) {
@@ -1722,93 +1801,146 @@ export function buildF1CarMesh(
     bodyGroup.add(hinge);
   }
 
-  // Swept curved airfoil rear wing mainplane (blue Aramco accent on Aston Martin AMR26, deep carbon-navy on RB22!)
+  // Deep spoon-curved mainplane (modern-2026 / ground-effect dips gracefully at center like reference rear shots)
   const rwMainGeo = trackD(
-    buildGullWingElement(0.54, 0.28, 0.26, 0.026, -1.98, -0.04, 0.755, 0.015, 0.765, -0.16, 20)
+    buildGullWingElement(
+      isClassicWing ? 0.548 : 0.555,
+      isClassicWing ? 0.27 : 0.30,
+      isClassicWing ? 0.26 : 0.23,
+      0.026,
+      -1.99,
+      isClassicWing ? -0.02 : -0.065,
+      isClassicWing ? 0.765 : 0.728,
+      isClassicWing ? 0.008 : -0.032,
+      isClassicWing ? 0.768 : 0.79,
+      -0.17,
+      26
+    )
   );
-  bodyGroup.add(
-    setShadow(new THREE.Mesh(rwMainGeo, isRedBull ? wingMat : team.rearWingAccent ? rearWingAccentMat : secondaryMat))
-  );
+  bodyGroup.add(setShadow(new THREE.Mesh(rwMainGeo, rwMainMat)));
 
-  // Twin-element rear beam wing
-  const beamWingLow = setShadow(new THREE.Mesh(trackD(new THREE.BoxGeometry(0.88, 0.024, 0.14)), assets.carbonMat));
-  beamWingLow.position.set(0, 0.39, -1.94);
-  beamWingLow.rotation.x = -0.14;
-  bodyGroup.add(beamWingLow);
-  const beamWingHi = setShadow(
-    new THREE.Mesh(trackD(new THREE.BoxGeometry(0.9, 0.024, 0.14)), isRedBull ? assets.carbonMat : secondaryMat)
+  // Twin-element sculpted gull-wing rear beam wing flaring out cleanly to endplates
+  const beamLowGeo = trackD(
+    buildGullWingElement(0.515, 0.155, 0.125, 0.017, -1.94, -0.045, 0.382, 0.016, 0.425, -0.15, 22)
   );
-  beamWingHi.position.set(0, 0.45, -2.02);
-  beamWingHi.rotation.x = -0.22;
-  bodyGroup.add(beamWingHi);
+  bodyGroup.add(setShadow(new THREE.Mesh(beamLowGeo, assets.carbonMat)));
 
-  // Hinged airfoil DRS upper flap + crisp rear-facing 2026 sponsor/emblem graphic
+  const beamHiGeo = trackD(
+    buildGullWingElement(0.535, 0.165, 0.135, 0.017, -2.03, -0.055, 0.435, 0.022, 0.492, -0.22, 22)
+  );
+  bodyGroup.add(setShadow(new THREE.Mesh(beamHiGeo, isRedBull ? assets.carbonMat : rwMainMat)));
+
+  // Hinged airfoil DRS upper flap spanning flush into both curved endplates
   const drsFlap = new THREE.Group();
   drsFlap.position.set(0, 0.905, -2.09);
   const flapGeo = trackD(
-    buildGullWingElement(0.525, 0.22, 0.21, 0.02, 0.04, -0.02, 0.0, 0.01, 0.005, -0.08, 20)
+    buildGullWingElement(0.552, 0.22, 0.20, 0.02, 0.04, isClassicWing ? -0.01 : -0.028, 0.0, 0.008, 0.014, -0.08, 24)
   );
   drsFlap.add(setShadow(new THREE.Mesh(flapGeo, isMercedes || isRedBull ? wingMat : paintMat)));
   const flapAccent = new THREE.Mesh(
-    trackD(new THREE.BoxGeometry(1.0, 0.012, 0.022)),
+    trackD(new THREE.BoxGeometry(1.09, 0.014, 0.022)),
     isMercedes && w17TealGlowMat ? w17TealGlowMat : isRedBull ? secondaryMat : rearWingAccentMat
   );
   flapAccent.position.set(0, 0.109, -0.132);
   flapAccent.rotation.x = 0.14;
   drsFlap.add(flapAccent);
-  const flapBanner = new THREE.Mesh(trackD(new THREE.PlaneGeometry(1.0, 0.175)), rwFlapDecalMat);
+  const flapBanner = new THREE.Mesh(trackD(new THREE.PlaneGeometry(1.04, 0.172)), rwFlapDecalMat);
   flapBanner.position.set(0, 0.02, -0.144);
   flapBanner.rotation.set(-0.14, Math.PI, 0);
   drsFlap.add(flapBanner);
   drsFlap.rotation.x = -0.26;
   bodyGroup.add(drsFlap);
 
-  // Rounded swept Concept 1 rear wing endplates with crisp 2026 graphic decals & FIA LED strips
+  // Continuous rolled-tip curved rear wing frame / endplates pivoted right around the wing plane (zero gap!)
   const rwEndShape = new THREE.Shape();
-  rwEndShape.moveTo(-1.82, 0.99);
-  rwEndShape.quadraticCurveTo(-2.14, 1.01, -2.28, 0.9);
-  rwEndShape.lineTo(-2.28, 0.47);
-  rwEndShape.quadraticCurveTo(-2.14, 0.41, -1.9, 0.45);
-  rwEndShape.quadraticCurveTo(-1.79, 0.56, -1.82, 0.99);
+  if (isClassicWing) {
+    rwEndShape.moveTo(-1.82, 0.99);
+    rwEndShape.lineTo(-2.27, 0.99);
+    rwEndShape.lineTo(-2.28, 0.44);
+    rwEndShape.lineTo(-1.90, 0.44);
+    rwEndShape.lineTo(-1.82, 0.56);
+  } else {
+    rwEndShape.moveTo(-1.84, 0.975);
+    rwEndShape.quadraticCurveTo(-2.14, 1.0, -2.27, 0.89);
+    rwEndShape.bezierCurveTo(-2.31, 0.72, -2.24, 0.52, -2.06, 0.44);
+    rwEndShape.quadraticCurveTo(-1.88, 0.41, -1.82, 0.58);
+  }
   rwEndShape.closePath();
-  const rwEndGeo = makeSideExtrude(rwEndShape, 0.024, 0.006, 16);
-  const rwEpDecalGeo = trackD(new THREE.PlaneGeometry(0.42, 0.42));
+  const rwEndGeo = makeSideExtrude(rwEndShape, 0.022, 0.008, 18);
+  const rwEpDecalGeo = trackD(new THREE.PlaneGeometry(0.40, 0.40));
 
   for (const s of [-1, 1]) {
     const rwEpMat = isCadillac && s < 0 ? leftHullMat : wingMat;
+    const rwEndPivot = new THREE.Group();
+    rwEndPivot.position.set(s * 0.545, 0.72, 0);
+    if (!isClassicWing) {
+      rwEndPivot.rotation.z = s * -0.045;
+    }
+    bodyGroup.add(rwEndPivot);
+
     const rwEnd = setShadow(new THREE.Mesh(rwEndGeo, rwEpMat));
-    rwEnd.position.set(s * 0.545, 0, 0);
-    bodyGroup.add(rwEnd);
+    rwEnd.position.set(0, -0.72, 0);
+    rwEndPivot.add(rwEnd);
+
+    // Sculpted rolled-tip continuous outer shoulder rim hugging endplate edge cleanly into upper mainplane
+    if (!isClassicWing) {
+      const rolledTipCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(s * 0.004, -0.26, -2.05),
+        new THREE.Vector3(s * 0.012, -0.04, -2.14),
+        new THREE.Vector3(s * 0.014, 0.16, -2.17),
+        new THREE.Vector3(s * -0.01, 0.24, -2.06),
+        new THREE.Vector3(s * -0.18, 0.215, -2.02),
+      ]);
+      const rolledTipMat = isMercedes && w17TealGlowMat ? w17TealGlowMat : rwEpMat;
+      rwEndPivot.add(
+        setShadow(new THREE.Mesh(trackD(new THREE.TubeGeometry(rolledTipCurve, 22, 0.018, 8, false)), rolledTipMat))
+      );
+
+      // Diagonal aero footplate louvers attached cleanly inside lower endplate bay
+      for (let li = 0; li < 3; li++) {
+        const louver = new THREE.Mesh(trackD(new THREE.BoxGeometry(0.036, 0.012, 0.14)), assets.titaniumMat);
+        louver.position.set(s * -0.012, -0.22 + li * 0.046, -2.14 + li * 0.025);
+        louver.rotation.x = 0.28;
+        louver.rotation.z = s * -0.14;
+        rwEndPivot.add(louver);
+      }
+    } else {
+      for (let li = 0; li < 4; li++) {
+        const strake = new THREE.Mesh(trackD(new THREE.BoxGeometry(0.032, 0.01, 0.18)), assets.carbonMat);
+        strake.position.set(s * 0.004, -0.26 + li * 0.04, -2.12);
+        strake.rotation.x = 0.12;
+        rwEndPivot.add(strake);
+      }
+    }
 
     const epDecal = new THREE.Mesh(rwEpDecalGeo, s > 0 ? rwEpMatRight : rwEpMatLeft);
-    epDecal.position.set(s * 0.565, 0.72, -2.055);
+    epDecal.position.set(s * 0.02, 0.0, -2.055);
     epDecal.rotation.y = s > 0 ? Math.PI / 2 : -Math.PI / 2;
-    bodyGroup.add(epDecal);
+    rwEndPivot.add(epDecal);
 
     if (isMercedes || isRedBull) {
       const epInner = new THREE.Mesh(rwEpDecalGeo, s > 0 ? rwEpMatLeft : rwEpMatRight);
-      epInner.position.set(s * 0.525, 0.72, -2.055);
+      epInner.position.set(s * -0.02, 0.0, -2.055);
       epInner.rotation.y = s > 0 ? -Math.PI / 2 : Math.PI / 2;
-      bodyGroup.add(epInner);
+      rwEndPivot.add(epInner);
     }
 
     const stripe = new THREE.Mesh(
-      trackD(new THREE.BoxGeometry(0.03, 0.028, 0.36)),
+      trackD(new THREE.BoxGeometry(0.028, 0.024, 0.34)),
       isMercedes && w17TealGlowMat ? w17TealGlowMat : isRedBull ? secondaryMat : rearWingAccentMat
     );
-    stripe.position.set(s * 0.545, 0.935, -2.03);
-    bodyGroup.add(stripe);
+    stripe.position.set(s * 0.012, 0.215, -2.03);
+    rwEndPivot.add(stripe);
 
     if (isMercedes && w17TealGlowMat) {
-      // Glowing Petronas teal lower wing-frame accent inspired by W17 rear concept shots
-      const lowRail = new THREE.Mesh(trackD(new THREE.BoxGeometry(0.032, 0.022, 0.38)), w17TealGlowMat);
-      lowRail.position.set(s * 0.545, 0.48, -2.07);
-      bodyGroup.add(lowRail);
+      const lowRail = new THREE.Mesh(trackD(new THREE.BoxGeometry(0.03, 0.02, 0.35)), w17TealGlowMat);
+      lowRail.position.set(s * 0.004, -0.25, -2.06);
+      rwEndPivot.add(lowRail);
     }
 
-    const ledStrip = new THREE.Mesh(trackD(new THREE.BoxGeometry(0.018, 0.3, 0.022)), rearLedMat);
-    ledStrip.position.set(s * 0.545, 0.68, -2.288);
-    bodyGroup.add(ledStrip);
+    const ledStrip = new THREE.Mesh(trackD(new THREE.BoxGeometry(0.018, 0.28, 0.022)), rearLedMat);
+    ledStrip.position.set(s * 0.0, -0.04, -2.275);
+    rwEndPivot.add(ledStrip);
   }
 
   // Sculpted twin rear coke-bottle cooling cannon fairings flanking the exhaust bay
@@ -2100,11 +2232,26 @@ export function buildF1CarMesh(
     allWheelRolls.push(tire);
   }
 
-  // 10. Grounded radial contact shadow
-  const shadowMesh = new THREE.Mesh(assets.shadowPlaneGeo, assets.shadowMat);
+  // 10. Grounded reactive contact shadow + secondary floodlight penumbra shadow
+  const shadowMat = assets.shadowMat.clone();
+  shadowMat.polygonOffset = true;
+  shadowMat.polygonOffsetFactor = -2;
+  disposables.push(shadowMat);
+  const shadowMesh = new THREE.Mesh(assets.shadowPlaneGeo, shadowMat);
   shadowMesh.rotation.x = -Math.PI / 2;
-  shadowMesh.position.set(0, 0.03, 0.08);
+  shadowMesh.position.set(0, 0.032, 0.08);
   root.add(shadowMesh);
+
+  const secondaryShadowMat = assets.shadowMat.clone();
+  secondaryShadowMat.opacity = 0;
+  secondaryShadowMat.polygonOffset = true;
+  secondaryShadowMat.polygonOffsetFactor = -1;
+  disposables.push(secondaryShadowMat);
+  const secondaryShadowMesh = new THREE.Mesh(assets.shadowPlaneGeo, secondaryShadowMat);
+  secondaryShadowMesh.rotation.x = -Math.PI / 2;
+  secondaryShadowMesh.position.set(0, 0.028, 0.08);
+  secondaryShadowMesh.visible = false;
+  root.add(secondaryShadowMesh);
 
   return {
     root,
@@ -2118,6 +2265,9 @@ export function buildF1CarMesh(
     exhaustFlameGroup,
     exhaustHeatMat,
     shadowMesh,
+    shadowMat,
+    secondaryShadowMesh,
+    secondaryShadowMat,
     steeringWheelGroup,
     shiftLedMats,
     brakeGlowMat,
@@ -2148,10 +2298,16 @@ export function applyGhostHologramStyle(rig: CarMeshRig): () => void {
     depthWrite: false,
   });
   rig.shadowMesh.visible = false;
+  rig.secondaryShadowMesh.visible = false;
   rig.exhaustFlameGroup.visible = false;
   if (rig.headlightBeam) rig.headlightBeam.visible = false;
   rig.root.traverse((obj) => {
-    if (obj instanceof THREE.Mesh && obj !== rig.shadowMesh && obj !== rig.headlightBeam) {
+    if (
+      obj instanceof THREE.Mesh &&
+      obj !== rig.shadowMesh &&
+      obj !== rig.secondaryShadowMesh &&
+      obj !== rig.headlightBeam
+    ) {
       obj.material = obj === rig.allWheelRolls[0] ? wireEdgeMat : ghostMat;
       obj.castShadow = false;
       obj.receiveShadow = false;

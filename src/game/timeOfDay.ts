@@ -1,5 +1,5 @@
 import { CircuitBiome } from './circuits';
-import { TimeOfDay } from './types';
+import { TimeOfDay, WeatherMode } from './types';
 
 export const TIME_OF_DAY_OPTIONS: ReadonlyArray<{ id: TimeOfDay; label: string }> = [
   { id: 'sunrise', label: 'Sunrise' },
@@ -8,6 +8,116 @@ export const TIME_OF_DAY_OPTIONS: ReadonlyArray<{ id: TimeOfDay; label: string }
   { id: 'sunset', label: 'Sunset' },
   { id: 'night', label: 'Night' },
 ];
+
+export interface TimeOfDayPerformance {
+  id: TimeOfDay;
+  label: string;
+  summary: string;
+  trackTempC: number;
+  airTempC: number;
+  gripMult: number;
+  powerMult: number;
+  dragMult: number;
+  maxSpeedDeltaKmh: number;
+  ambientTempOffset: number;
+  tireHeatMult: number;
+  wearMult: number;
+  ersCoolingMult: number;
+}
+
+const TIME_OF_DAY_PERFORMANCE: Record<TimeOfDay, TimeOfDayPerformance> = {
+  sunrise: {
+    id: 'sunrise',
+    label: 'Sunrise',
+    summary: 'Cool Dew · Crisp Air',
+    trackTempC: 22,
+    airTempC: 14,
+    gripMult: 0.945,
+    powerMult: 1.035,
+    dragMult: 1.03,
+    maxSpeedDeltaKmh: 3.5,
+    ambientTempOffset: -12,
+    tireHeatMult: 0.88,
+    wearMult: 0.86,
+    ersCoolingMult: 1.07,
+  },
+  morning: {
+    id: 'morning',
+    label: 'Morning',
+    summary: 'Balanced Baseline',
+    trackTempC: 34,
+    airTempC: 22,
+    gripMult: 1.0,
+    powerMult: 1.0,
+    dragMult: 1.0,
+    maxSpeedDeltaKmh: 0,
+    ambientTempOffset: 0,
+    tireHeatMult: 1.0,
+    wearMult: 1.0,
+    ersCoolingMult: 1.0,
+  },
+  evening: {
+    id: 'evening',
+    label: 'Evening',
+    summary: 'Hot Track · Peak Grip',
+    trackTempC: 43,
+    airTempC: 27,
+    gripMult: 1.045,
+    powerMult: 0.97,
+    dragMult: 0.98,
+    maxSpeedDeltaKmh: -2.0,
+    ambientTempOffset: 11,
+    tireHeatMult: 1.18,
+    wearMult: 1.24,
+    ersCoolingMult: 0.92,
+  },
+  sunset: {
+    id: 'sunset',
+    label: 'Sunset',
+    summary: 'Golden Sweet Spot',
+    trackTempC: 30,
+    airTempC: 19,
+    gripMult: 1.025,
+    powerMult: 1.02,
+    dragMult: 1.01,
+    maxSpeedDeltaKmh: 2.0,
+    ambientTempOffset: -4,
+    tireHeatMult: 0.96,
+    wearMult: 0.92,
+    ersCoolingMult: 1.06,
+  },
+  night: {
+    id: 'night',
+    label: 'Night',
+    summary: 'Cold Air · Max Speed',
+    trackTempC: 18,
+    airTempC: 12,
+    gripMult: 0.915,
+    powerMult: 1.055,
+    dragMult: 1.045,
+    maxSpeedDeltaKmh: 6.5,
+    ambientTempOffset: -18,
+    tireHeatMult: 0.8,
+    wearMult: 0.78,
+    ersCoolingMult: 1.12,
+  },
+};
+
+export function getTimeOfDayPerformance(tod: TimeOfDay | undefined): TimeOfDayPerformance {
+  return TIME_OF_DAY_PERFORMANCE[tod ?? 'morning'] ?? TIME_OF_DAY_PERFORMANCE.morning;
+}
+
+export function getEffectiveTrackTempC(tod: TimeOfDay | undefined, weather: WeatherMode): number {
+  const base = getTimeOfDayPerformance(tod).trackTempC;
+  const weatherOffset = weather === 'wet' ? -8 : weather === 'overcast' ? -4 : 0;
+  return Math.max(8, base + weatherOffset);
+}
+
+export function formatPerfDelta(multiplier: number): string {
+  const pct = Math.round((multiplier - 1) * 1000) / 10;
+  if (Math.abs(pct) < 0.05) return '0%';
+  return `${pct > 0 ? '+' : ''}${pct}%`;
+}
 
 export interface TimeOfDayAtmosphere {
   id: TimeOfDay;

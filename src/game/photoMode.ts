@@ -205,3 +205,17 @@ export function clampPhotoNumber(value: number, min: number, max: number): numbe
   if (!Number.isFinite(value)) return min;
   return Math.max(min, Math.min(max, value));
 }
+
+export function formatPhotoPresetString(settings: PhotoSettings): string {
+  const fov = Math.round(clampPhotoNumber(settings.fov, 24, 88));
+  const roll = Math.round(clampPhotoNumber(settings.roll, -25, 25));
+  const ap = Math.round(clampPhotoNumber(settings.aperture, 0, 100));
+  const focus = clampPhotoNumber(settings.focusDistance, 2, 60).toFixed(1);
+  const ev = Math.round(clampPhotoNumber(settings.exposure, -35, 35));
+  const vig = Math.round(clampPhotoNumber(settings.vignette, 0, 100));
+  const bars = settings.letterbox ? 1 : 0;
+  const wm = settings.watermark ? 1 : 0;
+  const grid = settings.grid ? 1 : 0;
+  return `apex-photo:v1|filter=${settings.filter}|fov=${fov}|roll=${roll}|ap=${ap}|focus=${focus}|ev=${ev}|vig=${vig}|cam=${settings.camMode}|bars=${bars}|wm=${wm}|grid=${grid}`;
+}
+

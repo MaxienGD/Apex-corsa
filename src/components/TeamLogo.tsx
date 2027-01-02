@@ -2,12 +2,13 @@ import React, { useId } from 'react';
 
 interface TeamLogoProps {
   teamId: string;
+  variant?: string;
   className?: string;
   onDark?: boolean;
 }
 
 /** High-craft broadcast-grade SVG motorsport emblems for all 12 teams with metallic bevels and instant contrast. */
-export const TeamLogo: React.FC<TeamLogoProps> = ({ teamId, className = 'w-6 h-6', onDark = false }) => {
+export const TeamLogo: React.FC<TeamLogoProps> = ({ teamId, variant, className = 'w-6 h-6', onDark = false }) => {
   const rawId = useId();
   const uid = rawId.replace(/[^a-zA-Z0-9_-]/g, '');
 
@@ -279,7 +280,39 @@ export const TeamLogo: React.FC<TeamLogoProps> = ({ teamId, className = 'w-6 h-6
         </svg>
       );
 
-    case 'volt': // Audi F1 — precision interlocking 4 rings with metallic weave glow & lava-red finish
+    case 'volt': // Audi F1 (4 interlocking rings) or Kick Sauber era emblem
+      if (variant === 'kick-sauber') {
+        return (
+          <svg viewBox="0 0 40 40" className={className} aria-hidden="true">
+            <defs>
+              <linearGradient id={`${uid}-ks-bg`} x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stopColor="#1c232d" />
+                <stop offset="100%" stopColor="#080b0f" />
+              </linearGradient>
+              <linearGradient id={`${uid}-ks-green`} x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stopColor="#84ff4f" />
+                <stop offset="55%" stopColor="#39ff14" />
+                <stop offset="100%" stopColor="#15b800" />
+              </linearGradient>
+            </defs>
+            {/* Sculpted carbon hexagonal crest with electric Kick neon-green bevel */}
+            <path
+              d="M9 3.5h22l5.5 6.5v20L31 36.5H9L3.5 30V10L9 3.5z"
+              fill={`url(#${uid}-ks-bg)`}
+              stroke={`url(#${uid}-ks-green)`}
+              strokeWidth="2.4"
+              strokeLinejoin="round"
+            />
+            {/* Blocky pixelated Kick-inspired bold K mark */}
+            <path
+              d="M11 9.5h6.2v7.8h3.4v-3.9h3.9V9.5H30v6.2h-3.8v3.6h-3.2v1.6h3.2v3.6H30v6h-5.5v-3.8h-3.9v-3.8h-3.4v7.6H11v-21z"
+              fill={`url(#${uid}-ks-green)`}
+            />
+            {/* Sharp racing base accent bar */}
+            <rect x="11" y="32.1" width="18" height="2" rx="1" fill="#f8fafc" opacity="0.88" />
+          </svg>
+        );
+      }
       return (
         <svg viewBox="0 0 44 26" className={className} aria-hidden="true">
           <defs>

@@ -21,7 +21,7 @@
         },
         "records": {
           "type": "object",
-          "description": "Best lap records keyed by circuitId (max 16 entries)."
+          "description": "Best lap records keyed by circuitId (max 24 entries)."
         },
         "customLiveries": {
           "type": "object",
@@ -71,7 +71,24 @@
         },
         "circuitId": {
           "type": "string",
-          "enum": ["monza", "monaco", "spa", "silverstone", "suzuka", "interlagos", "montreal", "singapore"],
+          "enum": [
+            "monza",
+            "monaco",
+            "spa",
+            "silverstone",
+            "suzuka",
+            "interlagos",
+            "montreal",
+            "singapore",
+            "mugello",
+            "nurburgring_gp",
+            "nurburgring_sprint",
+            "nurburgring_nordschleife",
+            "nurburgring_combined",
+            "nurburgring_sudschleife",
+            "nurburgring_betonschleife",
+            "nurburgring_gesamtstrecke"
+          ],
           "description": "Circuit ID matching parent collection segment."
         },
         "username": {
@@ -84,7 +101,7 @@
         "bestLapMs": {
           "type": "number",
           "minimum": 15000,
-          "maximum": 600000,
+          "maximum": 1200000,
           "description": "Fastest valid lap time in milliseconds."
         },
         "teamId": {
